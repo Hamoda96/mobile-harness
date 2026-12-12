@@ -113,6 +113,8 @@ DEFAULT_GLOBAL: dict[str, Any] = {
     "privacy": {"allowed_providers": list(PROVIDERS)},
     # accounts.<id> = {login, name, email, host, ssh_key}. No tokens: gh keeps them.
     "accounts": {},
+    # connections.<name> = your own MCP server; secrets are references (secret:<name>).
+    "connections": {},
 }
 
 # The zero-token checks a change must pass before QA. style and screenshots run only when
@@ -176,8 +178,10 @@ def validate(cfg: dict[str, Any]) -> list[str]:
             problems.append(f"budget.{size} must be a positive whole number of tokens")
     problems += architecture.problems(cfg)
     from .. import accounts  # late: accounts imports the core, which imports this module
+    from ..mcp import connections
 
     problems += accounts.problems(cfg)
+    problems += connections.problems(cfg)
     from ..providers import models  # late: the providers package imports this module
 
     problems += models.problems(cfg)

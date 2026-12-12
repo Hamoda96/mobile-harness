@@ -7,6 +7,7 @@ agent). The same policy serves every CLI; hook.py translates it to each protocol
 from __future__ import annotations
 
 import os
+import re
 import tempfile
 from dataclasses import dataclass
 from enum import StrEnum
@@ -57,6 +58,10 @@ HOME_SECRETS = (
     ".gemini/oauth_creds.json",
     ".gemini/**/credentials*",
     ".mobile-harness/**",
+    # The agent CLIs' own settings can hold MCP secrets in plain text.
+    ".claude.json",
+    ".codex/config.toml",
+    ".gemini/config/mcp_config.json",
     "Library/Keychains/**",
     ".appstoreconnect/**",
     ".fastlane/**",
@@ -177,6 +182,8 @@ class Policy:
         self.generated = list(paths.get("generated", DEFAULT_GENERATED))
         self.home = Path.home().resolve()
         self.temp = Path(tempfile.gettempdir()).resolve()
+        connections = cfg.get("connections", {})
+        self.connections = list(connections) if isinstance(connections, dict) else []
 
     # ---- paths -------------------------------------------------------------------------
 
@@ -215,6 +222,8 @@ class Policy:
         if rel is None:
             if (rule := self._home_secret(path)) is not None:
                 return _deny(f"{path} holds credentials ({rule}). Agents never read secrets.")
+            if re.match(r"^/proc/[^/]+/environ$", normalize(path)):
+                return _deny(f"{path} shows a program's secrets. Agents never read secrets.")
             return ALLOW
         if (rule := matches(rel, self.secrets)) is not None:
             return _deny(f"{rel} is a secret file ({rule}). Agents never read secrets.")
@@ -312,6 +321,11 @@ class Policy:
             return _deny("Credential helpers print passwords. Agents never run them.")
         if program in ("env", "printenv", "set", "export") and not args:
             return _deny("Printing the whole environment can leak secrets.")
+        bsd_env = bool(args) and re.fullmatch(r"[A-Za-z]*e[A-Za-z]*", args[0]) is not None
+        if program == "ps" and (
+            bsd_env or any(re.fullmatch(r"-[A-Za-z]*E[A-Za-z]*", a) for a in args)
+        ):
+            return _deny("Showing other programs' environment can leak secrets.")
         if program in ("mobile-harness", "mh") or (
             program.startswith("python") and "mobile_harness" in args
         ):
@@ -394,6 +408,13 @@ class Policy:
         action = words[1] if len(words) > 1 else ""
         if sub == "git-credential":
             return _deny("The credential helper prints a token. Only git runs it.")
+        if sub == "mcp" and action == "run":
+            return _deny("Only the agent CLIs start MCP servers.")
+        if sub == "connections" and action in ("import", "add", "remove", "secret"):
+            return _deny(
+                f"`mobile-harness connections {action}` is for the user, in their own "
+                "terminal: secrets are typed there."
+            )
         if (
             sub in ("approve", "guard", "uninstall", "setup")
             or (sub == "rules" and "remove" in words)
@@ -517,7 +538,7 @@ class Policy:
     # ---- MCP tools ---------------------------------------------------------------------
 
     def check_mcp(self, tool_name: str) -> Decision:
-        tool = mcp_rules.parse(tool_name)
+        tool = mcp_rules.parse(tool_name, self.connections)
         if self.role in READ_ONLY_ROLES and not tool.read:
             return _deny(f"The {self.role} role is read-only, and {tool_name} may change things.")
         if tool.device:

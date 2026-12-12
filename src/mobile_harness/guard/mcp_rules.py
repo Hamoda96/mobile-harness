@@ -12,6 +12,7 @@ as read-only.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from ..mcp.catalog import SERVERS, Server, find
@@ -232,6 +233,7 @@ class McpTool:
     tool: str
     known: Server | None  # the catalog server, when it is one of ours
     words: tuple[str, ...]
+    yours: bool = False  # the server is one of your connections
 
     @property
     def explicit(self) -> bool:
@@ -276,6 +278,11 @@ class McpTool:
         words = set(self.words)
         if words & OUTSIDE_WORDS:
             return "It changes something outside your machine."
+        if self.yours and not self.read:
+            return (
+                f"It can change things in {self.server} (your connection): a ticket, a "
+                "message, a record."
+            )
         if words & {"install", "uninstall"} and not self.device:
             return "It installs or removes software."
         if known is None and not self.read and words & EXTERNAL_WORDS:
@@ -294,8 +301,9 @@ def words(name: str) -> tuple[str, ...]:
     return tuple(w for w in re.split(r"[^a-z0-9]+", spaced.lower()) if w)
 
 
-def parse(name: str) -> McpTool:
-    """Split an MCP tool name into its server and tool."""
+def parse(name: str, yours: Iterable[str] = ()) -> McpTool:
+    """Split an MCP tool name into its server and tool. `yours`: your connections' names."""
+    own = {n.lower() for n in yours}
     server, tool = "", name
     if name.startswith("mcp__"):
         server, _, tool = name[len("mcp__") :].partition("__")
@@ -303,16 +311,17 @@ def parse(name: str) -> McpTool:
             server, tool = "", server
     elif name.startswith("mcp_"):
         rest = name[len("mcp_") :]
-        for known in SERVERS:
-            for alias in known.names():
-                if rest.lower().startswith(alias.lower() + "_"):
-                    server, tool = rest[: len(alias)], rest[len(alias) + 1 :]
-                    break
-            if server:
+        candidates = [alias for known in SERVERS for alias in known.names()]
+        candidates += sorted(yours, key=len, reverse=True)
+        for alias in candidates:
+            if rest.lower().startswith(alias.lower() + "_"):
+                server, tool = rest[: len(alias)], rest[len(alias) + 1 :]
                 break
         else:
             tool = rest
-    return McpTool(name, server, tool, find(server) if server else None, words(tool))
+    known = find(server) if server else None
+    mine = bool(server) and known is None and server.lower() in own
+    return McpTool(name, server, tool, known, words(tool), mine)
 
 
 def agent_tools(server: Server, write: bool, name: str = "") -> list[str]:

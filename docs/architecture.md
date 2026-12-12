@@ -45,7 +45,8 @@ flowchart TB
 | `conventions.py` | The commit style, ticket keys, branch prefixes and templates, and the suggested commit message. |
 | `coexist.py` | Other agent setups in the project, and pausing the older Android kit's agy hooks. |
 | `skills/` | The catalog of reviewed agent skills, their hash check, the content review and the installer. |
-| `mcp/` | The catalog of MCP servers, and writing one definition into each CLI's project config. |
+| `mcp/` | The catalog of MCP servers, writing one definition into each CLI's project config, your own servers (`connections.py`), the stdio-to-HTTP bridge (`bridge.py`) and a small client that checks a server (`client.py`). |
+| `credstore.py` | Secrets in the system's credential store: the macOS keychain, the Secret Service, or the Windows Credential Manager. |
 | `accounts.py` | GitHub accounts: each project's commit identity, SSH key or token helper, in its own git config. |
 | `redact.py`, `debuglog.py` | Secret masking, and the local debug log. |
 

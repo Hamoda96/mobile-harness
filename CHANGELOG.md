@@ -109,6 +109,20 @@ and the project uses [Semantic Versioning](https://semver.org/).
   `account use none` and `uninstall`. Setup asks for the accounts and each project's
   choice; doctor checks the identity, the key, the helper and gh's active account.
 - When mobile-harness reads a pull request with gh, it uses the project's account.
+- Connections: your own MCP servers, defined once on this computer.
+  `mobile-harness connections import` brings in the servers you set up in Claude Code,
+  Codex and Antigravity (one copy of each, `${VAR}` values read, `mcp-remote` wrappers
+  turned into direct connections, and a clear reason for each one it cannot import);
+  `connections add|list|check|secret|remove` manage them, and `mcp add <name>` writes one
+  to every CLI of a project. Setup offers both steps.
+- Secrets of connections move to the system's credential store (macOS keychain, Secret
+  Service on Linux, Windows Credential Manager); config files keep `secret:` references.
+  A connection with a secret runs as `mobile-harness mcp run <name>`: a local server gets
+  the secret in its environment, and a remote server is reached through a built-in
+  stdio-to-Streamable-HTTP bridge, so the secret is in no file or command line.
+- `connections check` starts each server and counts its tools; doctor reports missing
+  secrets, connections a project uses that are gone, and `mobile-harness` missing from
+  PATH.
 
 ### Changed
 - SwiftUI's `Text("...")` is no longer reported as hardcoded text: it is localized by
@@ -130,8 +144,14 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - The guard denies `git credential`, git's credential helpers, `mobile-harness
   git-credential` and keyring reads (`secret-tool lookup`), and asks before
   `mobile-harness account add|remove|use`.
+- The guard asks before any tool of your connections that does not only read, denies
+  `mcp run` and `connections import|add|remove|secret` to agents, and denies reading the
+  agent CLIs' own settings files and other programs' environments (`ps eww`,
+  `/proc/<pid>/environ`).
+- MCP servers in the catalog can carry headers (`headers`, Codex `http_headers`).
 
 ### Fixed
+- Backups made in the same second no longer overwrite each other.
 - The guard now sees Antigravity's MCP calls, which go through one tool
   (`call_mcp_tool`) with the server and tool in its arguments. Before, they were not
   checked as MCP tools.

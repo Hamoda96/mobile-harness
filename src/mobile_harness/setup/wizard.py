@@ -6,7 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .. import accounts, architecture, coexist, config, mcp, skills
+from .. import accounts, architecture, coexist, config, credstore, mcp, skills
 from ..architecture import Report
 from ..config.schema import (
     DEFAULT_DONE,
@@ -18,6 +18,7 @@ from ..config.schema import (
     deep_merge,
 )
 from ..core import snapshot
+from ..mcp import connections as mcp_connections
 from ..paths import ProjectPaths, global_config_path
 from ..platforms.android import gates as android_gates
 from ..platforms.android import project as android_project
@@ -136,6 +137,36 @@ def _accounts(p: Prompter, cfg: dict[str, Any]) -> None:
         question, default = "Add another GitHub account?", bool(waiting)
 
 
+def _connections(p: Prompter, cfg: dict[str, Any]) -> None:
+    """Bring in the MCP servers you already set up in one agent CLI, for all three."""
+    found = [f for f in mcp_connections.discover(have=mcp_connections.load(cfg)) if not f.problem]
+    if not found:
+        return
+    p.say("MCP servers you set up in your agent CLIs (one definition can serve all three):")
+    for item in found:
+        p.say(f"  - {item.conn.name} (from {', '.join(item.where)}): {item.shown()}")
+    if not credstore.backend() and any(f.secrets for f in found):
+        p.say("No credential store here, so servers with secrets stay out.")
+        found = [f for f in found if not f.secrets]
+    if not found:
+        return
+    names = [f.conn.name for f in found]
+    picked = p.pick_many(
+        f"Import which ones? Secrets go to {credstore.describe()}, never to a file.", names, names
+    )
+    for item in found:
+        if item.conn.name not in picked:
+            continue
+        try:
+            conn = mcp_connections.save_secrets(item)
+        except credstore.StoreError as exc:
+            p.say(f"  {item.conn.name}: not imported, {exc}")
+            continue
+        cfg.setdefault("connections", {})[conn.name] = conn.to_cfg()
+        p.say(f"  imported {conn.name}")
+    p.say("Each project picks the ones its agents use (mobile-harness mcp add <name>).")
+
+
 def setup_global(p: Prompter) -> dict[str, Any]:
     cfg = config.load_global() if global_config_path().exists() else deep_merge(DEFAULT_GLOBAL, {})
     p.say("mobile-harness global setup. This runs once per machine.\n")
@@ -177,6 +208,7 @@ def setup_global(p: Prompter) -> dict[str, Any]:
         "May the harness push after you approve it in your terminal?", cfg["git"]["allow_push"]
     )
     _accounts(p, cfg)
+    _connections(p, cfg)
     cfg["debug"]["enabled"] = p.confirm(
         "Keep a local debug log (secrets removed, deleted after 14 days)?",
         cfg["debug"]["enabled"],
@@ -404,6 +436,34 @@ def _skills(p: Prompter, root: Path, cfg: dict[str, Any]) -> None:
 def _mcp(p: Prompter, root: Path, cfg: dict[str, Any]) -> None:
     """Offer the core MCP servers for the platforms, written for every allowed CLI."""
     providers = cfg.get("privacy", {}).get("allowed_providers", list(PROVIDERS))
+    _catalog_servers(p, root, cfg, providers)
+    _own_servers(p, root, providers)
+
+
+def _own_servers(p: Prompter, root: Path, providers: list[str]) -> None:
+    """Offer your connections; none is on by default: each project chooses."""
+    own = mcp.user_connections()
+    present = {name for cli in providers if cli in mcp.FILES for name in mcp.servers_in(root, cli)}
+    names = [name for name in own if name not in present]
+    if not names:
+        return
+    picked = p.pick_many(
+        "Your connections: which ones should this project's agents use?", names, []
+    )
+    if not picked:
+        return
+    try:
+        changes = mcp.plan(root, [own[name].server() for name in picked], [], providers)
+    except mcp.McpError as exc:
+        p.say(f"Skipped: {exc} Later: mobile-harness mcp add <name>")
+        return
+    mcp.apply(root, changes)
+    for change in changes:
+        if change.added:
+            p.say(f"  {change.rel}: added {', '.join(change.added)}")
+
+
+def _catalog_servers(p: Prompter, root: Path, cfg: dict[str, Any], providers: list[str]) -> None:
     offered = mcp.recommended(root, cfg["project"]["platforms"], providers)
     if not offered:
         return

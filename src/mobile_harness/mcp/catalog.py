@@ -24,6 +24,7 @@ class Server:
     args: tuple[str, ...] = ()
     env: tuple[tuple[str, str], ...] = ()
     url: str = ""  # ...or a remote one
+    headers: tuple[tuple[str, str], ...] = ()  # sent to a remote server
     needs: tuple[str, ...] = ()  # mac, node, xcode
     notes: str = ""
     aliases: tuple[str, ...] = ()  # other names people give it
@@ -40,8 +41,15 @@ class Server:
         """Its definition in one CLI's config (claude, codex or agy)."""
         if self.url:
             if cli == "claude":
-                return {"type": "http", "url": self.url}
-            return {"url": self.url} if cli == "codex" else {"serverUrl": self.url}
+                remote: dict[str, Any] = {"type": "http", "url": self.url}
+                key = "headers"
+            elif cli == "codex":
+                remote, key = {"url": self.url}, "http_headers"
+            else:
+                remote, key = {"serverUrl": self.url}, "headers"
+            if self.headers:
+                remote[key] = dict(self.headers)
+            return remote
         entry: dict[str, Any] = {"command": self.command, "args": list(self.args)}
         if self.env:
             entry["env"] = dict(self.env)

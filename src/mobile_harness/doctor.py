@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -56,6 +57,7 @@ def global_checks() -> list[Line]:
     )
     cfg = config.load_global()
     lines += [Line(ok, "account", detail, fix) for ok, detail, fix in accounts.global_lines(cfg)]
+    lines += connection_checks(cfg)
     allowed = cfg.get("privacy", {}).get("allowed_providers", list(REGISTRY))
     health = Health()
     for name, provider in REGISTRY.items():
@@ -111,6 +113,41 @@ def global_checks() -> list[Line]:
                     f"resting until {until.astimezone():%H:%M} ({health.reason(name)})",
                 )
             )
+    return lines
+
+
+def connection_checks(cfg: dict) -> list[Line]:
+    """Your connections: are their secrets in the store, and can the CLIs start them?"""
+    from . import credstore
+    from .mcp import connections
+
+    own = connections.load(cfg)
+    if not own:
+        return []
+    lines = []
+    for conn in own.values():
+        missing = connections.missing_secrets(conn)
+        if missing:
+            lines.append(
+                Line(
+                    False,
+                    "connection",
+                    f"{conn.name}: {', '.join(missing)} not in {credstore.describe()}",
+                    f"mobile-harness connections secret {missing[0]}",
+                )
+            )
+        else:
+            lines.append(Line(True, "connection", f"{conn.name}: {conn.shown()}"))
+    if any(c.needs_launcher for c in own.values()) and not shutil.which(connections.LAUNCHER):
+        lines.append(
+            Line(
+                False,
+                "connection",
+                "the agent CLIs start your connections with `mobile-harness mcp run`, but "
+                "`mobile-harness` is not on PATH",
+                "Install mobile-harness with pipx",
+            )
+        )
     return lines
 
 

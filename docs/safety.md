@@ -109,13 +109,22 @@ create, change, delete or send things elsewhere (a ticket, a message, a deploy) 
 A tool that writes a file gets the same checks as an agent's own edits. Agents cannot
 change the CLIs' MCP configs. See [mcp.md](mcp.md).
 
+## Your own servers keep their secrets
+
+Secrets of your own MCP servers (connections) are kept in your system's credential
+store; config files hold references only. The agent CLIs start such a server through
+`mobile-harness mcp run`, which reads the secret when the server starts. Agents cannot
+run it themselves, change connections, read the CLIs' own settings files, or read other
+programs' environments. See [connections.md](connections.md).
+
 ## Privacy
 
 - mobile-harness has no telemetry and makes no network calls of its own. The only
   downloads are the skills you approve (the skills installer from npm, the skills from
   GitHub), with the installer's telemetry turned off, and the MCP servers you add, which
   your agent CLIs start (MobileBuildMCP from npm, with its error reports off). The
-  `kotlinlang` server is remote: the agents' searches go to JetBrains.
+  `kotlinlang` server is remote: the agents' searches go to JetBrains. Your connections
+  talk to the servers you set up, as they did in your CLIs.
 - Each project can limit which vendors may see its code (`privacy.allowed_providers`).
 - Next to another agent harness, the guard and the other harness's hooks both run. See
   [coexistence.md](coexistence.md).
