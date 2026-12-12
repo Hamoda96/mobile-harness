@@ -30,6 +30,15 @@ JAVA_ERROR = re.compile(r"^(?P<file>" + _PATH + r"\.java):(?P<line>\d+): error: 
 LINT_ERROR = re.compile(r"^(?P<file>" + _PATH + r"):(?P<line>\d+): Error: (?P<msg>.+)$")
 TEST_FAILED = re.compile(r"^(?P<test>[\w.$]+ > .+) FAILED$")
 TASK_FAILED = re.compile(r"^> Task (?P<task>\S+) FAILED$")
+# ktlint, detekt and kotlinter: `path:line:col[:] message`, with an optional prefix.
+STYLE_ERROR = re.compile(
+    r"^(?:Lint error > )?(?:file://)?(?:/(?=[A-Za-z]:))?(?P<file>" + _PATH + r"\.(?:kt|kts|java))"
+    r":(?P<line>\d+):(?P<col>\d+):?\s+(?P<msg>.+)$"
+)
+SPOTLESS_HEADER = re.compile(r"had format violations", re.I)
+MISSING_TASK = re.compile(
+    r"Task '(?P<task>[\w:.-]+)' not found|Cannot locate tasks that match '(?P<match>[\w:.-]+)'"
+)
 ENVIRONMENT = re.compile(
     r"SDK location not found|Unsupported class file major version|requires Java \d+|"
     r"Could not resolve all (?:files|dependencies)|Could not GET|Could not HEAD|"
@@ -43,16 +52,18 @@ class CheckPlan:
     compile: list[str] = field(default_factory=list)
     test: list[str] = field(default_factory=list)
     lint: list[str] = field(default_factory=list)
+    style: list[str] = field(default_factory=list)  # ktlint, detekt, Spotless...
     why: dict[str, str] = field(default_factory=dict)
+    changed_files: list[str] = field(default_factory=list)
 
     @property
     def tasks(self) -> list[str]:
-        return [*self.compile, *self.test, *self.lint]
+        return [*self.compile, *self.test, *self.lint, *self.style]
 
 
 @dataclass
 class Problem:
-    kind: str  # compile | test | lint | task | environment
+    kind: str  # compile | test | lint | style | task | environment | crash
     message: str
     file: str | None = None
     line: int | None = None
@@ -69,16 +80,19 @@ class CheckResult:
     problems: list[Problem]
     duration_s: float
     output_tail: str = ""
+    notes: list[str] = field(default_factory=list)  # reported, never sent back to agents
 
     def summary(self, limit: int = 20) -> str:
         if self.status == "PASS":
-            return f"All checks passed ({len(self.plan.tasks)} Gradle tasks)."
-        if self.status == "SKIPPED":
-            return "Nothing to check."
-        lines = [f"Checks: {self.status}. {len(self.problems)} problem(s)."]
-        lines += [f"- {p.short()}" for p in self.problems[:limit]]
-        if len(self.problems) > limit:
-            lines.append(f"- ... and {len(self.problems) - limit} more")
+            lines = [f"All checks passed ({len(self.plan.tasks)} Gradle tasks)."]
+        elif self.status == "SKIPPED":
+            lines = ["Nothing to check."]
+        else:
+            lines = [f"Checks: {self.status}. {len(self.problems)} problem(s)."]
+            lines += [f"- {p.short()}" for p in self.problems[:limit]]
+            if len(self.problems) > limit:
+                lines.append(f"- ... and {len(self.problems) - limit} more")
+        lines += [f"Note: {note}" for note in self.notes]
         return "\n".join(lines)
 
 
@@ -123,8 +137,9 @@ def plan_checks(
     *,
     tests: bool = True,
     lint: bool = True,
+    style: bool = True,
 ) -> CheckPlan:
-    plan = CheckPlan()
+    plan = CheckPlan(changed_files=list(changed_files))
     build_logic = any(
         path in ROOT_BUILD_FILES or path.startswith(("buildSrc/", "build-logic/", "gradle/"))
         for path in changed_files
@@ -149,6 +164,11 @@ def plan_checks(
             plan.test.append(task)
         if path in changed and lint and module.is_android:
             plan.lint.append(f"{path}:lint{_module_variant(module, variant)}")
+    if style:
+        from . import gates
+
+        code_changed = any(path.endswith(gates.CODE_SUFFIXES) for path in changed_files)
+        plan.style = gates.style_tasks(gates.find(project), changed, code_changed)
     return plan
 
 
@@ -162,13 +182,26 @@ def parse_output(text: str, root: Path) -> list[Problem]:
         inside = path.lower().startswith(root_text.lower() + "/")  # drive letters vary in case
         return path[len(root_text) + 1 :] if inside else path
 
+    spotless = False
     for raw in text.splitlines():
         line = raw.strip()
         problem = None
-        if (match := KOTLIN_ERROR.match(line)) or (match := JAVA_ERROR.match(line)):
+        if SPOTLESS_HEADER.search(line):
+            spotless = True
+            continue
+        if spotless:
+            if line.endswith((".kt", ".kts", ".java", ".xml", ".gradle")) and " " not in line:
+                problem = Problem("style", "not formatted (Spotless)", relative(line))
+            elif line.startswith(("Run '", "> Run", "* Try")):
+                spotless = False
+        if problem is not None:
+            pass
+        elif (match := KOTLIN_ERROR.match(line)) or (match := JAVA_ERROR.match(line)):
             problem = Problem("compile", match["msg"], relative(match["file"]), int(match["line"]))
         elif match := LINT_ERROR.match(line):
             problem = Problem("lint", match["msg"], relative(match["file"]), int(match["line"]))
+        elif match := STYLE_ERROR.match(line):
+            problem = Problem("style", match["msg"], relative(match["file"]), int(match["line"]))
         elif match := TEST_FAILED.match(line):
             problem = Problem("test", f"{match['test']} failed")
         elif match := ENVIRONMENT.search(line):
@@ -183,6 +216,42 @@ def parse_output(text: str, root: Path) -> list[Problem]:
     return precise or problems
 
 
+def gradle(
+    root: Path,
+    tasks: list[str],
+    timeout_s: float,
+    wait_for_lock_s: float,
+    env: dict[str, str] | None = None,
+) -> proc.Result:
+    """Run Gradle tasks under the machine-wide build lock (one build at a time)."""
+    wrapper = root / ("gradlew.bat" if sys.platform == "win32" else "gradlew")
+    argv = [str(wrapper), "--console=plain", "--continue", *tasks]
+    lock = global_state_dir() / "locks" / "build.lock"
+    with file_lock(lock, f"Gradle build in {root.name}", timeout_s=wait_for_lock_s, poll_s=2):
+        return proc.run(argv, cwd=root, timeout=timeout_s, env=env)
+
+
+def failed_tasks(output: str) -> list[str]:
+    """The tasks Gradle reported as FAILED, in order."""
+    return [m["task"] for line in output.splitlines() if (m := TASK_FAILED.match(line.strip()))]
+
+
+def _is_style_task(task: str) -> bool:
+    return task.rsplit(":", 1)[-1].startswith(("ktlint", "detekt", "spotless", "lintKotlin"))
+
+
+def _is_lint_task(task: str) -> bool:
+    name = task.rsplit(":", 1)[-1]
+    return name.startswith("lint") and not name.startswith("lintKotlin")
+
+
+def _in_change(problem: Problem, changed: list[str]) -> bool:
+    if not problem.file:
+        return True
+    file = problem.file.replace("\\", "/")
+    return any(path == file or path.endswith("/" + file) for path in changed)
+
+
 def run_checks(
     root: Path,
     plan: CheckPlan,
@@ -192,13 +261,39 @@ def run_checks(
 ) -> CheckResult:
     if not plan.tasks:
         return CheckResult("SKIPPED", plan, [], 0.0)
-    wrapper = root / ("gradlew.bat" if sys.platform == "win32" else "gradlew")
-    argv = [str(wrapper), "--console=plain", "--continue", *plan.tasks]
-    lock = global_state_dir() / "locks" / "build.lock"
-    with file_lock(lock, f"Gradle build in {root.name}", timeout_s=wait_for_lock_s, poll_s=2):
-        result = proc.run(argv, cwd=root, timeout=timeout_s)
+    notes: list[str] = []
+    result = gradle(root, plan.tasks, timeout_s, wait_for_lock_s)
     output = result.stdout + "\n" + result.stderr
+    skipped: list[str] = []
+    while plan.style and not result.ok:
+        # Gradle names one unknown task and runs nothing: drop it and run again.
+        missing = {
+            (m["task"] or m["match"]).rsplit(":", 1)[-1] for m in MISSING_TASK.finditer(output)
+        }
+        unknown = [t for t in plan.style if t.rsplit(":", 1)[-1] in missing]
+        if not unknown:
+            break
+        skipped += unknown
+        plan.style = [t for t in plan.style if t not in unknown]
+        result = gradle(root, plan.tasks, timeout_s, wait_for_lock_s)
+        output = result.stdout + "\n" + result.stderr
+    if skipped:
+        notes.append(f"Skipped code-style tasks Gradle does not know: {', '.join(skipped)}.")
     problems = parse_output(output, root)
+    failed = failed_tasks(output)
+    if not any(_is_style_task(t) for t in failed):
+        problems = [p for p in problems if p.kind != "style"]  # reported, but not enforced
+    untouched = [
+        p for p in problems if p.kind in ("style", "lint") and not _in_change(p, plan.changed_files)
+    ]
+    if untouched:
+        kinds = " and ".join(sorted({p.kind for p in untouched}))
+        notes.append(
+            f"{len(untouched)} {kinds} problem(s) in files this change did not touch "
+            f"(for example {untouched[0].short()}). Not sent to the agents."
+        )
+        problems = [p for p in problems if p not in untouched]
+    explained = all(_is_style_task(t) or _is_lint_task(t) for t in failed)
     if result.timed_out:
         problems.insert(
             0, Problem("environment", f"Gradle did not finish in {timeout_s // 60:.0f} min.")
@@ -208,10 +303,20 @@ def run_checks(
         status = "PASS"
     elif problems and all(p.kind == "environment" for p in problems):
         status = "ENVIRONMENT"
+    elif not problems and untouched and failed and explained:
+        status = "PASS"  # only old problems in untouched files failed the style or lint tasks
     else:
         status = "FAIL"
+    if status == "PASS":
+        problems = []
+    elif status == "FAIL" and not problems:
+        problems = [
+            Problem("task", f"{task} failed")
+            for task in failed
+            if not (_is_style_task(task) or _is_lint_task(task))
+        ] or [Problem("task", "Gradle failed; see the end of its output")]
     tail = "\n".join(output.strip().splitlines()[-40:])
-    return CheckResult(status, plan, problems, result.duration_s, tail)
+    return CheckResult(status, plan, problems, result.duration_s, tail, notes)
 
 
 STRING_NAME = re.compile(r"<(?:string|plurals|string-array)\s+name=\"([^\"]+)\"")

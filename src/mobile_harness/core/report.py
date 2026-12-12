@@ -73,6 +73,7 @@ def review_pack(
     runs: list[dict[str, Any]],
     current_tree: str,
     commit_message: str | None = None,
+    crashes: list[Any] | None = None,
 ) -> str:
     lines = [f"Review pack: task {task.id}, {task.title} ({task.type}, size {task.size})", ""]
     if plan_data and plan_data.get("you_asked"):
@@ -85,6 +86,10 @@ def review_pack(
     if checks:
         fresh = "" if checks["tree"] == current_tree else " (files changed after this run)"
         lines.append(f"Checks: {checks['status']}{fresh}")
+        for key in ("screenshots", "smoke"):
+            if checks.get(key):
+                lines.append(f"- {checks[key]['message']}")
+        lines += [f"- Note: {note}" for note in checks.get("notes", [])]
     qa = task.latest_receipt("qa")
     changed_after = False
     if qa:
@@ -131,6 +136,11 @@ def review_pack(
             "Provider problems: "
             + "; ".join(f"{r['provider']} {r['status']}" for r in switched[:5])
         )
+    if crashes:
+        lines += ["", f"Crashes on the device since the change was ready: {len(crashes)}"]
+        lines += [f"- {crash.short()}" for crash in crashes[:5]]
+    elif crashes is not None:
+        lines.append("Crashes on the device since the change was ready: none.")
     if task.verified_by:
         lines.append(f"Device test: {task.verified_by}.")
     else:

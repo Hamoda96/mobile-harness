@@ -20,12 +20,14 @@ from pathlib import Path
 from typing import Any
 
 from .. import architecture, config, conventions, proc
-from ..config.schema import ROLES, VENDOR
+from ..config.schema import DEFAULT_DONE, ROLES, VENDOR
 from ..debuglog import DebugLog
 from ..detectors import Finding, Severity, run_all
 from ..detectors.base import build_context
 from ..paths import ProjectPaths, find_project_root
 from ..platforms.android import checks as android_checks
+from ..platforms.android import device as android_device
+from ..platforms.android import gates as android_gates
 from ..platforms.android import project as android_project
 from ..platforms.detect import detect
 from ..providers import REGISTRY
@@ -146,6 +148,25 @@ class Harness:
         before = task.state
         self.store.move(task, target, self.limits, tree=tree, note=note)
         self.log.event("transition", task=task.id, frm=str(before), to=str(target), note=note)
+        if target == State.REVIEW_READY:
+            self.start_crash_capture(task)
+
+    def start_crash_capture(self, task: Task) -> None:
+        """Opt-in: remember the device's clock, so crashes while the user tests are found."""
+        if not self.cfg.get("device", {}).get("crash_capture") or "android" not in self.platforms():
+            return
+        project = android_project.load(self.root)
+        point = android_device.capture_point(self.root, project, self.cfg) if project else None
+        if point is not None:
+            self.save_json(task, "crash-capture.json", point)
+            self.log.event("crash_capture", task=task.id, device=point["device"])
+
+    def captured_crashes(self, task: Task) -> list[android_device.Crash] | None:
+        """Crashes of the app since the change was ready. None when capture is off."""
+        point = self.load_json(task, "crash-capture.json")
+        if not point:
+            return None
+        return android_device.captured_crashes(self.root, point)
 
     def block(self, task: Task, reason: str) -> StepResult:
         """Stop and hand the task to the user. Moves to BLOCKED when that move is legal."""
@@ -517,16 +538,50 @@ def _android_checks(
     if project is None:
         return None
     checks_cfg = h.cfg.get("checks", {})
-    done = checks_cfg.get("definition_of_done", ["compile", "lint", "impacted_tests", "detectors"])
+    done = checks_cfg.get("definition_of_done", list(DEFAULT_DONE))
     plan = android_checks.plan_checks(
         project,
         changed,
         h.cfg.get("project", {}).get("variant", "debug"),
         tests="impacted_tests" in done,
         lint="lint" in done,
+        style="style" in done,
     )
     timeout = float(h.cfg.get("limits", {}).get("build_timeout_min", 20)) * 60
     return android_checks.run_checks(h.root, plan, timeout_s=timeout)
+
+
+def _android_extras(h: Harness, changed: list[str]) -> tuple[dict[str, Any], list[str]]:
+    """After the checks pass: screenshot tests (shown, never enforced) and the opt-in smoke
+    launch (a crash fails the checks). Returns receipt details and problems."""
+    project = android_project.load(h.root)
+    if project is None:
+        return {}, []
+    details: dict[str, Any] = {}
+    problems: list[str] = []
+    done = h.cfg.get("checks", {}).get("definition_of_done", list(DEFAULT_DONE))
+    timeout = float(h.cfg.get("limits", {}).get("build_timeout_min", 20)) * 60
+    variant = h.cfg.get("project", {}).get("variant", "debug")
+    ui_changed = any(path.endswith(android_gates.UI_SUFFIXES) for path in changed)
+    if "screenshots" in done and ui_changed:
+        touched = {m.path for path in changed if (m := project.module_for(path))}
+        modules = touched | project.dependents(touched)
+        found = android_gates.find(project)
+        tasks = android_gates.screenshot_tasks(project, found, modules, variant)
+        shots = android_gates.verify_screenshots(h.root, tasks, timeout_s=timeout)
+        if shots.status != "SKIPPED":
+            details["screenshots"] = {
+                "status": shots.status,
+                "message": shots.message,
+                "folders": shots.folders,
+            }
+    if h.cfg.get("device", {}).get("smoke_launch"):
+        smoke = android_device.smoke_launch(h.root, project, h.cfg, timeout_s=timeout)
+        details["smoke"] = {"status": smoke.status, "message": smoke.message}
+        if smoke.status == "FAIL" and smoke.crash is not None:
+            stack = "\n".join(smoke.crash.lines[:25])
+            problems.append(f"[crash] {smoke.message}\n{stack}")
+    return details, problems
 
 
 def check_step(h: Harness) -> StepResult:
@@ -551,14 +606,19 @@ def check_step(h: Harness) -> StepResult:
         if finding.escalate and task.size == Size.S:
             escalate(task, f"{finding.detector}: {finding.message}")
     gradle_status = gradle.status if gradle else "SKIPPED"
+    extras: dict[str, Any] = {}
+    extra_problems: list[str] = []
+    if gradle_status == "PASS" and not critical:
+        extras, extra_problems = _android_extras(h, changed)
     if gradle_status == "ENVIRONMENT":
         status = "ENVIRONMENT"
-    elif gradle_status == "FAIL" or critical:
+    elif gradle_status == "FAIL" or critical or extra_problems:
         status = "FAIL"
     else:
         status = "PASS"
     problems = [p.short() for p in gradle.problems] if gradle else []
     problems += [f"[{f.detector}] {f.where()}: {f.message} {f.hint}".strip() for f in critical]
+    problems += extra_problems
     h.save_json(task, "findings.json", [asdict(f) for f in findings])
     task.add_receipt(
         "checks",
@@ -567,6 +627,8 @@ def check_step(h: Harness) -> StepResult:
         gradle=gradle_status,
         problems=problems[:50],
         tasks=gradle.plan.tasks if gradle else [],
+        notes=gradle.notes if gradle else [],
+        **extras,
     )
     h.store.save(task)
     h.log.event(
@@ -578,6 +640,8 @@ def check_step(h: Harness) -> StepResult:
         findings=len(findings),
     )
     summary = gradle.summary() if gradle else "No build checks for this platform yet."
+    for extra in extras.values():
+        summary += f"\n{extra['message']}"
     message = f"Checks: {status}.\n{summary}"
     if critical:
         message += "\nCritical findings:\n" + report.findings_text(critical)
@@ -615,6 +679,10 @@ def qa_step(h: Harness) -> StepResult:
     )
     if checks and checks.get("problems"):
         checks_text += "\n" + "\n".join(f"- {p}" for p in checks["problems"][:20])
+    if checks and checks["tree"] == tree:
+        for key in ("screenshots", "smoke"):
+            if checks.get(key):
+                checks_text += f"\n{checks[key]['message']}"
     author = task.agents.get("implementer", {}).get("provider")
     prompt = render(
         "qa",
@@ -1159,6 +1227,7 @@ def review_report(h: Harness) -> StepResult:
         runs=h.ledger.runs(task.id),
         current_tree=tree,
         commit_message=commit_message,
+        crashes=h.captured_crashes(task) if task.state == State.REVIEW_READY else None,
     )
     return StepResult(True, text, str(task.state))
 
@@ -1170,7 +1239,17 @@ def tested(h: Harness, by: str) -> StepResult:
     task.verified_by = by
     task.record_decision("device_test", by=by)
     h.store.save(task)
-    return StepResult(True, f"Recorded: device test by {by}.", str(task.state))
+    message = f"Recorded: device test by {by}."
+    crashes = h.captured_crashes(task) if by in ("user", "both") else None
+    if crashes:
+        h.save_json(task, "crashes.json", [asdict(c) for c in crashes])
+        message += (
+            f"\nThe app crashed {len(crashes)} time(s) while you tested: {crashes[0].short()}"
+            "\nAsk the user: fix it (mobile-harness task change -), or close anyway."
+        )
+    elif crashes is not None:
+        message += " No crashes while you tested."
+    return StepResult(True, message, str(task.state))
 
 
 def waive(h: Harness, item: str, reason: str) -> StepResult:

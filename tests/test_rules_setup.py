@@ -218,4 +218,32 @@ class WizardTests(TempHomeTestCase):
             self.assertTrue(path.exists(), path)
         self.assertEqual(git(root, "status", "--porcelain", "--", ".mobile-harness"), "")
         self.assertTrue(any("doctor" in line for line in said))
+        self.assertEqual(cfg["device"]["smoke_launch"], False, "off unless the user says yes")
         Path(paths.config).unlink()
+
+    def test_project_setup_shows_the_gates_and_asks_about_the_device(self) -> None:
+        root = make_repo(self.tmp / "app")
+        (root / "settings.gradle.kts").write_text('include(":app")\n', encoding="utf-8")
+        (root / "app").mkdir()
+        (root / "app/build.gradle.kts").write_text(
+            'plugins {\n    id("com.android.application")\n'
+            '    id("org.jlleitschuh.gradle.ktlint")\n    id("io.github.takahirom.roborazzi")\n}\n',
+            encoding="utf-8",
+        )
+        asked: list[str] = []
+        said: list[str] = []
+
+        def ask(question: str) -> str:
+            asked.append(question)
+            return "y" if "look for a crash" in question else ""
+
+        cfg = setup_project(Prompter(ask=ask, say=said.append), root)
+        self.assertTrue(cfg["device"]["smoke_launch"])
+        self.assertFalse(cfg["device"]["crash_capture"])
+        self.assertTrue(any("collect the app's crashes" in q for q in asked))
+        self.assertEqual(
+            cfg["checks"]["definition_of_done"],
+            ["compile", "lint", "impacted_tests", "style", "screenshots", "detectors"],
+        )
+        self.assertTrue(any(line.startswith("Code style: ktlint.") for line in said))
+        self.assertTrue(any(line.startswith("Screenshot tests: Roborazzi.") for line in said))

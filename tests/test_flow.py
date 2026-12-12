@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from mobile_harness import config
 from mobile_harness.config.schema import DEFAULT_PROJECT, deep_merge
@@ -18,6 +19,9 @@ from mobile_harness.core.ledger import Usage
 from mobile_harness.core.locks import pid_alive
 from mobile_harness.core.tasks import Size, State, TaskError, TaskType
 from mobile_harness.paths import ProjectPaths
+from mobile_harness.platforms.android import checks as android_checks
+from mobile_harness.platforms.android import device as android_device
+from mobile_harness.platforms.android import gates as android_gates
 from mobile_harness.providers.base import AgentCall, AgentResult, Provider
 from mobile_harness.providers.errors import ErrorKind
 from mobile_harness.providers.schemas import validate_json
@@ -701,3 +705,119 @@ class OutsideEditTests(FlowTestCase):
         refused = flow.include_edits(self.harness())
         self.assertFalse(refused.ok)
         self.assertIn("stops before the next step", refused.message)
+
+
+ANDROID_APP = """
+plugins {
+    id("com.android.application")
+    kotlin("android")
+    id("io.github.takahirom.roborazzi")
+}
+"""
+OLD_STYLE = "1 style problem(s) in files this change did not touch. Not sent to the agents."
+CRASH = android_device.Crash(
+    "com.x",
+    "java.lang.IllegalStateException: boom",
+    "com.x.Main.main(Main.kt:1)",
+    [
+        "FATAL EXCEPTION: main",
+        "java.lang.IllegalStateException: boom",
+        "at com.x.Main.main(Main.kt:1)",
+    ],
+)
+
+
+class AndroidExtrasTests(FlowTestCase):
+    """Screenshots, the smoke launch and crash capture, with the device and Gradle faked."""
+
+    project_cfg = {
+        "project": {"platforms": ["android"]},
+        "device": {"smoke_launch": True, "crash_capture": True},
+    }
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.root / "settings.gradle.kts").write_text('include(":app")\n', encoding="utf-8")
+        (self.root / "app/build.gradle.kts").write_text(ANDROID_APP, encoding="utf-8")
+        git(self.root, "add", "settings.gradle.kts", "app/build.gradle.kts")
+        git(self.root, "commit", "-q", "-m", "gradle")
+
+        def passed(root: Path, plan: Any, **_: Any) -> android_checks.CheckResult:
+            return android_checks.CheckResult("PASS", plan, [], 0.1, notes=[OLD_STYLE])
+
+        smoke = [
+            android_device.SmokeResult(
+                "FAIL", f"The app crashed on launch on Pixel 8: {CRASH.short()}", CRASH
+            ),
+            android_device.SmokeResult(
+                "PASS", "The app opened on Pixel 8 and ran 8 s without a crash."
+            ),
+        ]
+        shots = android_gates.ScreenshotResult(
+            "DIFFERENT",
+            ["app/build/outputs/roborazzi"],
+            "Screenshots differ in :app. Look at the images in app/build/outputs/roborazzi.",
+        )
+        point = {"serial": "emulator-5554", "device": "Pixel 8", "since": 100.0, "app_id": "com.x"}
+        self.crashes: list[android_device.Crash] = [CRASH]
+        for target, name, kwargs in (
+            (android_checks, "run_checks", {"side_effect": passed}),
+            (android_device, "smoke_launch", {"side_effect": smoke}),
+            (android_gates, "verify_screenshots", {"return_value": shots}),
+            (android_device, "capture_point", {"return_value": point}),
+            (android_device, "captured_crashes", {"side_effect": lambda *_: self.crashes}),
+        ):
+            patcher = mock.patch.object(target, name, **kwargs)
+            setattr(self, name, patcher.start())
+            self.addCleanup(patcher.stop)
+
+    def test_a_crash_on_launch_goes_back_to_the_implementer(self) -> None:
+        self.start()
+        self.team.implementer.append(edit((MAIN, "fun main() { start() }\n")))
+        self.team.implementer.append(edit((MAIN, "fun main() { safeStart() }\n")))
+        result = flow.run_pipeline(self.harness())
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.roles(), ["implementer", "implementer"])
+        fix = self.team.prompts["implementer"][1]
+        self.assertIn("[crash] The app crashed on launch on Pixel 8", fix)
+        self.assertIn("at com.x.Main.main(Main.kt:1)", fix)
+        h = self.harness()
+        task = h.store.require_active()
+        self.assertEqual(task.state, State.REVIEW_READY)
+        checks = task.latest_receipt("checks")
+        assert checks is not None
+        self.assertEqual(checks["status"], "PASS", "a screenshot difference is shown, not enforced")
+        self.assertEqual(checks["smoke"]["status"], "PASS")
+        self.assertEqual(checks["screenshots"]["status"], "DIFFERENT")
+        self.assertEqual(checks["notes"], [OLD_STYLE])
+        tasks = self.verify_screenshots.call_args.args[1]
+        self.assertEqual(tasks, {":app:verifyRoborazziDebug": "app/build/outputs/roborazzi"})
+        self.assertEqual(h.load_json(task, "crash-capture.json")["device"], "Pixel 8")
+
+        pack = flow.review_report(h).message
+        self.assertIn("- Screenshots differ in :app.", pack)
+        self.assertIn("- The app opened on Pixel 8 and ran 8 s without a crash.", pack)
+        self.assertIn(f"- Note: {OLD_STYLE}", pack)
+        self.assertIn("Crashes on the device since the change was ready: 1", pack)
+        self.assertIn(f"- {CRASH.short()}", pack)
+
+        tested = flow.tested(h, "user")
+        self.assertIn(
+            f"The app crashed 1 time(s) while you tested: {CRASH.short()}", tested.message
+        )
+        self.assertTrue((h.folder(task) / "crashes.json").exists())
+
+    def test_no_crash_while_the_user_tested(self) -> None:
+        self.crashes = []
+        self.smoke_launch.side_effect = None
+        self.smoke_launch.return_value = android_device.SmokeResult(
+            "SKIPPED", "Smoke launch skipped: no device or emulator is connected."
+        )
+        self.start()
+        self.team.implementer.append(edit(("README.md", "# My app\n")))
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        self.verify_screenshots.assert_not_called()  # no UI files changed
+        h = self.harness()
+        self.assertTrue(flow.tested(h, "user").message.endswith("No crashes while you tested."))
+        self.assertIn("Smoke launch skipped", flow.review_report(h).message)
+        self.assertEqual(flow.tested(h, "agent").message, "Recorded: device test by agent.")
