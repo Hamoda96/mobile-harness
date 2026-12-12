@@ -8,6 +8,7 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from mobile_harness import proc
 from mobile_harness.core.ledger import Ledger, Usage
@@ -27,6 +28,14 @@ from .helpers import TempHomeTestCase
 NOW = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
 
 QA_PASS = {"verdict": "PASS", "summary": "ok", "findings": [], "acceptance": []}
+
+
+def _has_zone(name: str) -> bool:
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        return False
+    return True
 
 
 def result(stdout: str = "", stderr: str = "", code: int = 0) -> proc.Result:
@@ -55,6 +64,7 @@ class ErrorTests(unittest.TestCase):
         self.assertEqual(when, NOW + timedelta(days=2, hours=3, minutes=5))
         self.assertEqual(parse_retry_at("retry in 45s", NOW), NOW + timedelta(seconds=45))
 
+    @unittest.skipUnless(_has_zone("Africa/Cairo"), "no time zone database (Windows)")
     def test_reset_clock_time_with_zone(self) -> None:
         when = parse_retry_at("You've hit your limit · resets 3pm (Africa/Cairo)", NOW)
         self.assertEqual(when, datetime(2026, 12, 12, 13, 0, tzinfo=UTC))

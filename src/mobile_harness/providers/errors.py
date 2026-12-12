@@ -7,7 +7,7 @@ and is reported, because switching would only hide the real problem.
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from enum import StrEnum
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -169,12 +169,14 @@ def _clock_time(match: re.Match[str], now: datetime) -> datetime | None:
         hour = 0
     if hour > 23 or minute > 59:
         return None
-    zone = UTC
+    zone: tzinfo = UTC
     if match.group("tz"):
         try:
             zone = ZoneInfo(match.group("tz"))
         except (ZoneInfoNotFoundError, ValueError):
-            zone = UTC
+            # Windows has no time zone database without the tzdata package. The CLIs
+            # print reset times in the user's own zone, so the local zone is the best guess.
+            zone = now.astimezone().tzinfo or UTC
     local_now = now.astimezone(zone)
     candidate = local_now.replace(hour=hour, minute=minute, second=0, microsecond=0)
     month = match.group("month")

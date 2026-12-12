@@ -1,0 +1,113 @@
+"""Detect which mobile platforms a project uses, and show the evidence."""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+SKIP_DIRS = {
+    ".git",
+    "build",
+    ".gradle",
+    "node_modules",
+    "Pods",
+    ".dart_tool",
+    "DerivedData",
+    ".idea",
+    ".mobile-harness",
+    ".expo",
+    "vendor",
+}
+
+
+@dataclass
+class Detection:
+    platforms: list[str] = field(default_factory=list)  # android, ios, kmp, flutter, react-native
+    evidence: dict[str, list[str]] = field(default_factory=dict)
+    expo: bool = False
+
+    def add(self, platform: str, why: str) -> None:
+        if platform not in self.platforms:
+            self.platforms.append(platform)
+        self.evidence.setdefault(platform, []).append(why)
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _walk(root: Path, max_depth: int = 3) -> list[Path]:
+    found: list[Path] = []
+    stack = [(root, 0)]
+    while stack:
+        folder, depth = stack.pop()
+        try:
+            entries = list(folder.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.is_dir():
+                if entry.name in SKIP_DIRS or entry.name.startswith("."):
+                    continue
+                if entry.suffix in (".xcodeproj", ".xcworkspace"):
+                    found.append(entry)
+                    continue
+                if depth < max_depth:
+                    stack.append((entry, depth + 1))
+            else:
+                found.append(entry)
+    return found
+
+
+def detect(root: Path) -> Detection:
+    result = Detection()
+    files = _walk(root)
+    names = {path.relative_to(root).as_posix() for path in files}
+
+    pubspec = root / "pubspec.yaml"
+    if pubspec.exists() and re.search(r"^\s*flutter:\s*$|sdk:\s*flutter", _read(pubspec), re.M):
+        result.add("flutter", "pubspec.yaml depends on the Flutter SDK")
+
+    package = root / "package.json"
+    if package.exists():
+        try:
+            data = json.loads(_read(package))
+        except ValueError:
+            data = {}
+        deps = {**data.get("dependencies", {}), **data.get("devDependencies", {})}
+        if "react-native" in deps or "expo" in deps:
+            result.add("react-native", "package.json depends on react-native")
+            result.expo = "expo" in deps
+            if result.expo:
+                result.evidence["react-native"].append("Expo project")
+
+    gradle_files = [p for p in files if p.name in ("build.gradle", "build.gradle.kts")]
+    gradle_text = "\n".join(_read(p) for p in gradle_files)
+    settings = [n for n in names if n in ("settings.gradle", "settings.gradle.kts")]
+    hybrid = {"flutter", "react-native"} & set(result.platforms)
+    if re.search(
+        r"kotlin\(\s*\"multiplatform\"\s*\)|org\.jetbrains\.kotlin\.multiplatform|"
+        r"kotlinMultiplatform",
+        gradle_text,
+    ):
+        result.add("kmp", "a Gradle module applies the Kotlin Multiplatform plugin")
+    if (
+        not hybrid
+        and settings
+        and re.search(
+            r"com\.android\.(application|library)|androidApplication|androidLibrary", gradle_text
+        )
+    ):
+        result.add("android", f"{settings[0]} with Android Gradle modules")
+
+    xcode = [n for n in names if n.endswith((".xcodeproj", ".xcworkspace"))]
+    if not hybrid and xcode:
+        result.add("ios", f"Xcode project: {sorted(xcode)[0]}")
+    elif not hybrid and "Package.swift" in names and any(n.endswith(".swift") for n in names):
+        result.add("ios", "Swift package")
+    return result
