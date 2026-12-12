@@ -21,8 +21,8 @@ For every request that changes code:
    device, unless they asked you to. Record it: `mobile-harness task tested --by user`
    (or `agent`, `both`, `not_tested`).
 5. Do what the user decides: `mobile-harness task close` (add `--commit -m "<message>"` only
-   if they want a commit), `mobile-harness task push`, `mobile-harness task change -`
-   (stdin), or `mobile-harness task rollback`.
+   if they want a commit; offer the report's suggested message), `mobile-harness task push`,
+   `mobile-harness task change -` (stdin), or `mobile-harness task rollback`.
 6. If the task stops, tell the user why in one line, then do what they decide:
    `mobile-harness task retry`, `mobile-harness task revise -`,
    `mobile-harness task waive <item> --reason "<their words>"`, `mobile-harness task rollback`

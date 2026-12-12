@@ -194,6 +194,59 @@ def cmd_scan(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_architecture(args: argparse.Namespace) -> int:
+    from . import architecture
+
+    if args.arch_action == "list":
+        for platform in architecture.PLATFORMS:
+            print(f"{architecture.LABEL[platform]}:")
+            for profile in architecture.for_platform(platform):
+                mark = " (recommended for new projects)" if profile.recommended else ""
+                print(f"  {profile.key}{mark}: {profile.name}. {profile.summary}")
+        return EXIT_OK
+    if args.arch_action == "profile":
+        platform, _, profile_id = (args.name or "").partition("/")
+        profile = architecture.get(platform, profile_id)
+        if profile is None:
+            print("Name a profile as <platform>/<id>. See: mobile-harness architecture list")
+            return EXIT_FAIL
+        print(f"# {profile.name} ({profile.key})\n\n{profile.summary}\nFits: {profile.fits}\n")
+        print(profile.body.strip())
+        print("\nSources (checked " + profile.checked + "):")
+        print("\n".join(f"- {url}" for url in profile.sources))
+        return EXIT_OK
+    root = find_project_root()
+    if root is None:
+        print("Run this inside your app's git repository.")
+        return EXIT_FAIL
+    paths = ProjectPaths(root)
+    project_cfg = config.load_project(paths) if paths.config.exists() else {}
+    platforms = project_cfg.get("project", {}).get("platforms") or []
+    if not platforms:
+        from .platforms.detect import detect
+
+        platforms = detect(root).platforms
+    picks = architecture.chosen(project_cfg)
+    for platform, report in architecture.analyze(root, platforms).items():
+        label = architecture.LABEL[platform]
+        pick = picks.get(platform)
+        profile = architecture.get(platform, pick or "")
+        chosen_text = (
+            profile.name
+            if profile
+            else "the project's own pattern"
+            if pick == architecture.EXISTING
+            else "not chosen (run: mobile-harness setup project)"
+        )
+        print(f"{label}\n  New code: {chosen_text}\n  Found: {report.found()}")
+        for note in report.notes:
+            print(f"  - {note}")
+    rules = architecture.rules_text(project_cfg, platforms)
+    if rules:
+        print(f"\nWhat the agents are told:\n\n{rules}")
+    return EXIT_OK
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     """Run the zero-token gates on the current changes (against HEAD, or the task's start)."""
     from .core import snapshot
@@ -488,6 +541,14 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("scan", help="write .mobile-harness/understanding.md").set_defaults(
         func=cmd_scan
     )
+    arch = sub.add_parser(
+        "architecture",
+        aliases=["arch"],
+        help="the architecture new code follows, and the profiles to choose from",
+    )
+    arch.add_argument("arch_action", nargs="?", choices=["show", "list", "profile"], default="show")
+    arch.add_argument("name", nargs="?", help="profile: <platform>/<id>, e.g. android/mvi")
+    arch.set_defaults(func=cmd_architecture)
     check = sub.add_parser("check", help="run the zero-token checks on the current changes")
     check.add_argument("--detectors-only", action="store_true", help="skip the build")
     check.add_argument("--json", action="store_true")
@@ -595,7 +656,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.config_action == "set" and args.value is None:
             parser.error("config set needs a value")
         if args.scope is None:
-            args.scope = "effective" if args.config_action == "show" else "global"
+            project_only = (args.key or "").startswith("architecture.")
+            args.scope = (
+                "effective"
+                if args.config_action == "show"
+                else "project"
+                if project_only
+                else "global"
+            )
         if args.config_action == "set" and args.scope == "effective":
             args.scope = "global"
     try:

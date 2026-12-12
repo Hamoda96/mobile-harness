@@ -37,9 +37,12 @@ flowchart TB
 | `providers/` | One adapter per CLI: the command, the output parser, error classification, fallback and cooldowns. |
 | `guard/` | The policy (allow, ask, deny), the shell command parser, and the hook protocol of each CLI. |
 | `detectors/` | Diff-based checks that cost no tokens. |
-| `platforms/` | Platform detection, and the Android adapter (project model, impacted modules, Gradle, output parsing, doctor). |
+| `platforms/` | Platform detection, and the Android adapter (project model, impacted modules, Gradle, output parsing, the library stack, doctor). |
 | `rules/` | The Lead's instructions and the role prompts, and the files they are written to. |
-| `setup/`, `doctor.py`, `scan.py` | Setup questions, health checks, and the project summary agents read first. |
+| `setup/`, `doctor.py`, `scan.py` | Setup questions, health checks, and the project summary agents read first (`understanding.md`). |
+| `architecture/` | The architecture profiles of each platform, the detectors that match code to them, and the rules agents get. |
+| `sources.py` | Reads a project's source files once, skipping build output, dependencies, tests and generated code. |
+| `conventions.py` | The commit style, ticket keys, branch prefixes and templates, and the suggested commit message. |
 | `coexist.py` | Other agent setups in the project, and pausing the older Android kit's agy hooks. |
 | `redact.py`, `debuglog.py` | Secret masking, and the local debug log. |
 

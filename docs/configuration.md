@@ -80,6 +80,9 @@ secrets = ["**/local.properties", "**/google-services.json", "**/.env", "..."]
 protected = ["**/build.gradle.kts", "gradle/libs.versions.toml", "..."]  # edits ask you
 generated = ["**/build/**", "**/generated/**", "..."]                     # never edited
 
+[architecture]            # what new code follows, per platform; see architecture-profiles.md
+android = "mvvm-udf"      # a profile id, or "existing" for the project's own pattern
+
 [locales]
 supported = ["en", "ar"]  # new strings must exist in each
 

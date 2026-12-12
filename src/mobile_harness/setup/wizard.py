@@ -6,7 +6,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .. import coexist, config
+from .. import architecture, coexist, config
+from ..architecture import Report
 from ..config.schema import DEFAULT_GLOBAL, DEFAULT_PROJECT, PROVIDERS, TESTERS, deep_merge
 from ..core import snapshot
 from ..paths import ProjectPaths, global_config_path
@@ -15,7 +16,10 @@ from ..platforms.detect import detect
 from ..providers import REGISTRY
 from ..rules import generator
 from ..scan import scan
+from ..sources import Sources
 from .prompts import Prompter
+
+OWN_PATTERN = "Keep the project's own pattern (no profile)"
 
 ROLE_HELP = {
     "planner": "Planner (reads the code, asks questions, writes the plan)",
@@ -146,6 +150,78 @@ def _other_setups(p: Prompter, root: Path, cfg: dict[str, Any], lead: str) -> No
         p.say("Left as it is. `mobile-harness doctor` will remind you that agy is blocked here.")
 
 
+def _profile_choice(
+    p: Prompter, report: Report, question: str, ordered: list[str], default: str
+) -> str:
+    """Ask the user to pick a profile id (or the project's own pattern)."""
+    labels: dict[str, str] = {}
+    for key in ordered:
+        if key == architecture.EXISTING:
+            labels[OWN_PATTERN] = key
+            continue
+        profile = architecture.get(report.platform, key)
+        if profile is not None:
+            mark = " (recommended for new projects)" if profile.recommended else ""
+            labels[f"{profile.name}{mark}: {profile.summary}"] = key
+    by_key = {key: label for label, key in labels.items()}
+    answer = p.choose(question, list(labels), by_key.get(default, next(iter(labels))))
+    return labels[answer]
+
+
+def ask_architecture(p: Prompter, report: Report, current: str | None = None) -> str:
+    """The architecture for new code on one platform: a profile id or EXISTING."""
+    ids = [profile.id for profile in architecture.for_platform(report.platform)]
+    found = [key for key in report.ranked() if key in ids]
+    others = [key for key in report.ranked() if key not in ids]
+    question = "Which pattern should new code follow?"
+    status = report.status
+    if status == architecture.CLEAN and report.dominant:
+        name = report.label(report.dominant)
+        if current in (None, report.dominant) and p.confirm(
+            f"New code follows {name}, like the existing code. OK?", True
+        ):
+            return report.dominant
+        return _profile_choice(
+            p, report, question, [*ids, architecture.EXISTING], current or report.dominant
+        )
+    if status == architecture.NEW:
+        recommended = architecture.recommended(report.platform)
+        return _profile_choice(
+            p,
+            report,
+            "This looks like a new project. Which architecture should it use?",
+            ids,
+            current or (recommended.id if recommended else ids[0]),
+        )
+    if status == architecture.MIXED:
+        p.say("Old code keeps its own style either way. This choice is for new code only.")
+        ordered = [*found, *[i for i in ids if i not in found], architecture.EXISTING]
+        default = report.dominant if report.dominant in found else architecture.EXISTING
+        return _profile_choice(p, report, question, ordered, current or default)
+    if status == architecture.OTHER:
+        p.say(f"Most of it uses {others[0]}, which has no profile here.")
+    else:
+        p.say("No known pattern was found, so the agents will copy the nearest existing code.")
+    return _profile_choice(
+        p, report, question, [architecture.EXISTING, *ids], current or architecture.EXISTING
+    )
+
+
+def _architecture(p: Prompter, root: Path, cfg: dict[str, Any], platforms: list[str]) -> None:
+    reports = architecture.analyze(root, platforms, Sources(root))
+    table = cfg.setdefault("architecture", {})
+    kmp = reports.get("kmp")
+    for platform, report in reports.items():
+        label = architecture.LABEL[platform]
+        if platform == "ios" and kmp and kmp.dominant in ("shared-ui", "shared-logic"):
+            p.say(f"{label}: the shared Kotlin code decides the architecture, so no question here.")
+            continue
+        p.say(f"\n{label} architecture: {report.found()}")
+        for note in report.notes:
+            p.say(f"  - {note}")
+        table[platform] = ask_architecture(p, report, table.get(platform))
+
+
 def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
     paths = ProjectPaths(root)
     existing = config.load_project(paths) if paths.config.exists() else {}
@@ -159,6 +235,7 @@ def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
     if not platforms:
         p.say("No mobile platform found. v0.1 supports Android end to end.")
     cfg["project"]["platforms"] = platforms
+    _architecture(p, root, cfg, platforms)
 
     if "android" in platforms:
         project = android_project.load(root)
@@ -214,7 +291,7 @@ def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
             encoding="utf-8",
         )
     p.say("Scanning the project...")
-    scan(root)
+    scan(root, cfg)
     p.say(f"Wrote {paths.understanding}")
     if p.confirm("Add the Lead's instructions to AGENTS.md and CLAUDE.md?", True):
         merged = config.effective(global_cfg, cfg)
