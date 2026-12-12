@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 class TempHomeTestCase(unittest.TestCase):
@@ -17,6 +18,12 @@ class TempHomeTestCase(unittest.TestCase):
         self.tmp = Path(self._tmp.name)
         self._old_home = os.environ.get("MOBILE_HARNESS_HOME")
         os.environ["MOBILE_HARNESS_HOME"] = str(self.tmp / "home")
+        # Never download skills in tests: setup offers them only when Node can install them.
+        no_node = mock.patch(
+            "mobile_harness.skills.install.node_problem", return_value="Node.js is not installed"
+        )
+        no_node.start()
+        self.addCleanup(no_node.stop)
 
     def tearDown(self) -> None:
         if self._old_home is None:
