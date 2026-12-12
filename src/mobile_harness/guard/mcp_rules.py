@@ -273,6 +273,8 @@ class McpTool:
         known = self.known
         if known is not None and self.tool in known.ask_tools:
             return known.ask_tools[self.tool]
+        if known is not None and known.tracker and not self.read:
+            return f"It can change your team's records in {known.title}: a ticket, a comment."
         if known is not None and (self.explicit or known.read_only):
             return ""
         words = set(self.words)

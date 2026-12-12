@@ -13,8 +13,8 @@ every agent CLI the project allows:
 | Codex | `.codex/config.toml` | Codex reads it only in projects you trust. mobile-harness writes one marked block and leaves the rest of the file alone. |
 | Antigravity | `.agents/mcp_config.json` | Tools from servers that are not configured run in Ask mode. |
 
-Servers that are not in the catalog, such as your ticket tracker, are
-[connections](connections.md): import them once, then `mobile-harness mcp add <name>`
+Ticket trackers have their own page: [tickets.md](tickets.md). Other servers that are
+not in the catalog are [connections](connections.md): import them once, then `mobile-harness mcp add <name>`
 writes them for every CLI of a project the same way.
 
 ## What fits your project
@@ -38,6 +38,8 @@ Optional for this project:
 | `MobileBuildMCP` | [getsentry/MobileBuildMCP](https://github.com/getsentry/MobileBuildMCP) (Sentry, MIT), formerly XcodeBuildMCP | iOS, on a Mac with Node.js | core |
 | `xcode` | [Xcode's own MCP server](https://developer.apple.com/documentation/xcode/giving-external-agents-access-to-xcode) (`xcrun mcpbridge`, Apple) | iOS, Xcode 26.3 or newer | optional |
 | `kotlinlang` | [the Kotlin documentation server](https://github.com/Kotlin/kotlin-agent-skills#kotlin-documentation-mcp-server) (JetBrains) | Android, Kotlin Multiplatform | optional |
+| `linear` | [Linear's MCP server](https://linear.app/docs/mcp) (remote, OAuth) | every platform: a ticket tracker | `mobile-harness tickets` |
+| `atlassian` | [Atlassian Rovo MCP](https://github.com/atlassian/atlassian-mcp-server) (remote, OAuth), Jira and Confluence Cloud | every platform: a ticket tracker | `mobile-harness tickets` |
 
 - Every server is pinned: `npx -y mobilebuildmcp@2.7.1 mcp`, never `@latest`. A newer
   version comes with a new mobile-harness release, after its tools are reviewed again.
@@ -97,7 +99,8 @@ The guard checks every MCP tool call in all three CLIs, whatever the server:
   search (simulators, schemes, build settings, the docs). Anything else is refused.
 - **Changes elsewhere ask first.** For servers outside the catalog, a tool that creates,
   updates, deletes, sends, posts or merges (a ticket, a message, a pull request) asks
-  you, and so does anything that deploys, publishes, uploads or installs software.
+  you, and so does anything that deploys, publishes, uploads or installs software. For
+  the ticket trackers in the catalog, every tool that does not only read asks.
 - **Files follow the file rules.** A tool that writes a file, such as Xcode's
   `XcodeWrite`, gets the same checks as an agent's own edits: no secrets, no guard
   files, no `project.pbxproj` by hand, nothing for read-only roles.
@@ -110,7 +113,8 @@ tool in its arguments; the guard reads those, so the rules are the same in every
 
 When the Planner, Implementer and QA run on Claude Code, they may use the safe tools of
 the catalog servers without a prompt: reading tools for every role, and build and test
-tools for the Implementer. Device tools are never on that list.
+tools for the Implementer. Device tools are never on that list, and neither are the
+ticket trackers: the Lead reads the ticket and gives the team its text.
 
 Each device action asks on its own for now. A device-testing session you approve once
 comes with agent device testing, later in v0.2.

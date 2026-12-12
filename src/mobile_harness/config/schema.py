@@ -136,6 +136,16 @@ DEFAULT_PROJECT: dict[str, Any] = {
     "ios": {"scheme": "", "simulator": ""},
     # architecture.<platform> = a profile id, or "existing" for the project's own pattern.
     "architecture": {},
+    # Where this project's tickets are and how they are written (see docs/tickets.md).
+    "tickets": {
+        "tool": "",  # linear, jira, zoho-sprints, github, youtrack, other; "" = none
+        "server": "",  # the MCP server the Lead reads them with ("" = gh, or you paste them)
+        "key": "",  # the ticket key prefix, like SR in SR-123
+        "language": "english",  # english, mixed (title English), native, custom
+        "native": "",  # the other language, for mixed and native
+        "custom": "",  # your own rule, for custom
+        "style": "",  # how the team writes tickets, summed up by the Lead with your OK
+    },
 }
 
 
@@ -177,11 +187,12 @@ def validate(cfg: dict[str, Any]) -> list[str]:
         if value is not None and (not isinstance(value, int) or value <= 0):
             problems.append(f"budget.{size} must be a positive whole number of tokens")
     problems += architecture.problems(cfg)
-    from .. import accounts  # late: accounts imports the core, which imports this module
+    from .. import accounts, tickets  # late: they import the core, which imports this module
     from ..mcp import connections
 
     problems += accounts.problems(cfg)
     problems += connections.problems(cfg)
+    problems += tickets.problems(cfg)
     from ..providers import models  # late: the providers package imports this module
 
     problems += models.problems(cfg)

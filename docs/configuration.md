@@ -123,6 +123,15 @@ allowed_providers = ["claude"]   # only these vendors may see this project's cod
 
 [git]
 account = "work"          # set by `mobile-harness account use work`
+
+[tickets]                 # see tickets.md
+tool = "jira"             # linear, jira, zoho-sprints, github, youtrack, other; "" = none
+server = "atlassian"      # the MCP server the Lead reads them with ("" = gh, or you paste)
+key = "SR"                # the ticket key prefix
+language = "mixed"        # english, mixed (title in English), native, custom
+native = "Arabic"         # the other language, for mixed and native
+custom = ""               # your own rule, for custom
+style = ""                # how your team writes tickets, saved with your OK
 ```
 
 Any global key can also be set per project, for example `[budget]` or `[git]`.

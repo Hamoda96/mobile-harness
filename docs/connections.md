@@ -1,7 +1,7 @@
 # Connections: your own MCP servers
 
 You may already use MCP servers that are not in the catalog: a ticket tracker such as
-Zoho Sprints or Linear, a design tool, an internal API. Most people set each one up in
+Zoho Sprints or YouTrack, a design tool, an internal API. Most people set each one up in
 one agent CLI only, so the other CLIs cannot use it.
 
 A connection is one definition of such a server, kept on your computer. Any project can
@@ -54,7 +54,7 @@ A value can also be `env:<VAR>`, read from the environment when the server start
 ## How the agent CLIs start a connection
 
 A connection with no secrets is written to each CLI as it is. A remote server that signs
-in with OAuth, such as Linear, signs in through each CLI: `/mcp` in Claude Code and
+in with OAuth, such as Notion, signs in through each CLI: `/mcp` in Claude Code and
 Antigravity, and `codex mcp login <name>` in Codex.
 
 A connection with a secret is written as:

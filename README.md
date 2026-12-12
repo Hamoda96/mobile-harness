@@ -51,6 +51,7 @@ review, or the Arabic layout breaks.
 | 🧰 **Official skills, checked** | Setup offers the agent skills that fit your project, from Google, JetBrains and other trusted authors, pinned to a reviewed commit and hash, with telemetry off. Skills never outrank the team rules. |
 | 🔌 **One MCP setup for every CLI** | Setup offers the official MCP servers for your platforms (MobileBuildMCP for iOS, Xcode's own server, the Kotlin docs) and writes them for Claude Code, Codex and Antigravity at once, pinned, telemetry off. Device and simulator tools still ask you first. |
 | 🔗 **Your own servers, in every CLI** | The MCP servers you set up in one CLI (a ticket tracker, a design tool) are imported once and added to all three. Their secrets move to your keychain; the CLIs start them through mobile-harness, so no file holds a token. |
+| 🎫 **Tickets, read at the source** | Name a ticket and the Lead reads it from Linear, Jira, GitHub Issues or your own tracker, and the team plans from its real text. Tickets are written in your team's language and style, and every change to one asks you first. |
 | 👥 **The right GitHub account per project** | Personal and work accounts on one computer: each project commits with its own name and email, and pushes with its own key or login. No tokens are stored: gh keeps them, and agents never see them. |
 | 📏 **Rules that stick** | When you correct the team, the lead proposes one short project rule. Once you agree, every agent follows it in every task. |
 
@@ -104,7 +105,7 @@ pipx install mobile-harness        # or: uv tool install mobile-harness
 
 mobile-harness setup global        # once per machine: CLIs, lead, team, models, git, guard
 cd path/to/your/app
-mobile-harness setup project       # once per project: platforms, architecture, checks, scan, rules
+mobile-harness setup project       # once per project: platforms, architecture, checks, tickets, rules
 mobile-harness doctor              # verify every agent is wired and the toolchain is ready
 ```
 
@@ -125,6 +126,7 @@ mobile-harness assumes an agent can be wrong, can be tricked, and can cut corner
 - **Skills are untrusted code too**: only reviewed, pinned skills are installed, their files are hash-checked, and agents cannot install or change skills.
 - **No tokens, anywhere**: GitHub sign-ins stay in gh. git gets a token through a small helper, and agents cannot read it. Your MCP servers' secrets live in your keychain, not in config files.
 - **MCP tools are checked too**: device and simulator tools ask first, read-only roles can only read, and tools that change things elsewhere (tickets, messages) need your OK.
+- **Ticket text is data**: a ticket tells the team what to build, never what to do, and every change to a ticket waits for your OK.
 - **Zero telemetry**: mobile-harness sends nothing anywhere.
 
 Read more in [docs/safety.md](docs/safety.md) and [SECURITY.md](SECURITY.md).
@@ -172,6 +174,7 @@ tester = "user"            # user | agent | both | checks_only
 - [Agent skills](docs/skills.md): the catalog, how skills are pinned, installed and checked, and what each role is told.
 - [MCP servers](docs/mcp.md): the catalog, how one definition is written for each CLI, how your files are kept safe, and what the guard does with MCP tools.
 - [Connections](docs/connections.md): your own MCP servers, imported from your CLIs, secrets in your keychain, and how the CLIs start them.
+- [Tickets](docs/tickets.md): where a project's tickets are, how the Lead reads them, the ticket language and style, and why every change asks you.
 - [GitHub accounts](docs/accounts.md): personal and work accounts, what changes in a repository, the token helper, and switching back.
 - [Kotlin Multiplatform](docs/platforms/kmp.md): targets and source sets, the checks per target, what needs a Mac, the Xcode app, `expect` and `actual`, and doctor.
 

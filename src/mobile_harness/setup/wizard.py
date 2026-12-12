@@ -6,7 +6,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .. import accounts, architecture, coexist, config, credstore, mcp, skills
+from .. import accounts, architecture, coexist, config, conventions, credstore, mcp, skills
+from .. import tickets as ticket_rules
 from ..architecture import Report
 from ..config.schema import (
     DEFAULT_DONE,
@@ -46,6 +47,8 @@ ROLE_HELP = {
 CLI_DEFAULT = "the CLI's default model"
 OWN_IDENTITY = "None: the computer's own git name and email"
 OTHER_LOGIN = "Another GitHub user"
+NO_TICKETS = "No tickets for this project"
+PASTE = "None: I paste tickets to the Lead"
 NO_KEY = "No key (HTTPS, or your default SSH key)"
 
 
@@ -515,6 +518,101 @@ def _account(p: Prompter, root: Path, cfg: dict[str, Any], global_cfg: dict[str,
     cfg.setdefault("git", {})["account"] = account.id if account else ""
 
 
+def _ticket_server(
+    p: Prompter,
+    root: Path,
+    tool: str,
+    current: str,
+    global_cfg: dict[str, Any],
+    providers: list[str],
+) -> str:
+    """The MCP server the Lead reads tickets with: added to the project when needed."""
+    present = ticket_rules.project_servers(root, providers)
+    known = {name: mcp.find(name) for name in present}
+    # The project's own servers and trackers, not the catalog's build or docs servers.
+    options = [n for n, server in known.items() if server is None or server.tracker]
+    official = ticket_rules.OFFICIAL.get(tool, "")
+    if official and official not in {s.name for s in known.values() if s is not None}:
+        options.insert(0, official)
+    options += [name for name in mcp.user_connections(global_cfg) if name not in options]
+    hinted = [n for n in options if ticket_rules.tool_of(n, present.get(n, "")) == tool]
+    default = current if current in options else (hinted or options or [PASTE])[0]
+    name = ticket_rules.label(tool)
+    pick = p.choose(f"Which MCP server reads your {name} tickets?", [*options, PASTE], default)
+    if pick == PASTE:
+        return ""
+    if pick in present:
+        return pick
+    server = mcp.lookup(pick, global_cfg)
+    if server is None:
+        return pick
+    p.say("\n".join(mcp.preview(server)))
+    later = f"Later: mobile-harness mcp add {pick}"
+    if not p.confirm(f"Add it for {', '.join(providers)}? Each change to a ticket asks you.", True):
+        p.say(later)
+        return pick
+    try:
+        changes = mcp.plan(root, [server], [], providers)
+    except mcp.McpError as exc:
+        p.say(f"Skipped: {exc} {later}")
+        return pick
+    mcp.apply(root, changes)
+    for change in changes:
+        if change.added:
+            p.say(f"  {change.rel}: added {', '.join(change.added)}")
+    if hint := mcp.sign_in_hint(server):
+        p.say(hint)
+    return pick
+
+
+def _tickets(p: Prompter, root: Path, cfg: dict[str, Any], global_cfg: dict[str, Any]) -> None:
+    """Where this project's tickets are, which server reads them, and their language."""
+    found = ticket_rules.settings(cfg)
+    providers = cfg.get("privacy", {}).get("allowed_providers", list(PROVIDERS))
+    guessed, guessed_server = ticket_rules.guess(root, global_cfg, providers)
+    tool = found["tool"] or guessed
+    labels = {ticket_rules.label(t): t for t in ticket_rules.TOOLS}
+    default = ticket_rules.label(tool) if tool in ticket_rules.TOOLS else NO_TICKETS
+    pick = p.choose("Where are this project's tickets?", [*labels, NO_TICKETS], default)
+    section = cfg.setdefault("tickets", {})
+    section["tool"] = labels.get(pick, "")
+    if not section["tool"]:
+        section["server"] = ""
+        return
+    if section["tool"] == "github":
+        section["server"] = section["key"] = ""  # GitHub issues are #123
+    else:
+        current = found["server"] if found["tool"] == section["tool"] else ""
+        if not current and guessed == section["tool"]:
+            current = guessed_server
+        section["server"] = _ticket_server(p, root, section["tool"], current, global_cfg, providers)
+        key = found["key"] or conventions.detect(root).ticket_prefix or ""
+        typed = p.text("Ticket keys start with (like SR in SR-123; empty if none)", key)
+        section["key"] = typed.strip().upper()
+        if section["key"] and not ticket_rules.KEY.match(section["key"]):
+            p.say(f"Not a ticket key: {section['key']}. Later: mobile-harness tickets set --key")
+            section["key"] = ""
+    options = list(ticket_rules.LANGUAGES.values())
+    now = ticket_rules.LANGUAGES.get(found["language"], options[0])
+    language = p.choose("Which language are tickets written in?", options, now)
+    section["language"] = next(k for k, v in ticket_rules.LANGUAGES.items() if v == language)
+    if section["language"] in ("mixed", "native"):
+        section["native"] = p.text("Which other language? (like Arabic)", found["native"]).strip()
+        if not section["native"]:
+            p.say("No language named, so tickets stay in English.")
+            section["language"] = "english"
+    elif section["language"] == "custom":
+        section["custom"] = p.text("Your rule, in one line", found["custom"]).strip()
+        if not section["custom"]:
+            p.say("No rule written, so tickets stay in English.")
+            section["language"] = "english"
+    if ticket_rules.reader(ticket_rules.settings(cfg)):
+        p.say(
+            "The Lead learns how your tickets are written from the last 10, and saves it "
+            "only with your OK. Every change to a ticket asks you first."
+        )
+
+
 def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
     paths = ProjectPaths(root)
     existing = config.load_project(paths) if paths.config.exists() else {}
@@ -599,6 +697,8 @@ def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
     p.say(f"Wrote {paths.understanding}")
     _skills(p, root, cfg)
     _mcp(p, root, cfg)
+    _tickets(p, root, cfg, global_cfg)
+    config.save_project(cfg, paths)
     if p.confirm("Add the Lead's instructions to AGENTS.md and CLAUDE.md?", True):
         merged = config.effective(global_cfg, cfg)
         for change in generator.sync_project(root, merged):

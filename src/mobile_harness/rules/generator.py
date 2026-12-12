@@ -13,7 +13,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from .. import architecture, coexist, mcp, skills
+from .. import architecture, coexist, mcp, skills, tickets
 from ..core import snapshot
 from ..paths import ProjectPaths
 
@@ -113,6 +113,7 @@ def sync_project(root: Path, cfg: dict[str, Any]) -> list[str]:
     body += coexist.rules_note(coexist.detect(root))
     body += skills.rules_note(root)
     body += mcp.rules_note(root)
+    body += tickets.rules_note(cfg)
     record_path = _created_record(paths)
     created = (
         set(json.loads(record_path.read_text(encoding="utf-8"))) if record_path.exists() else set()
