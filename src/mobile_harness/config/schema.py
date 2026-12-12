@@ -1,0 +1,168 @@
+"""Default settings, merging rules and validation for global and project config."""
+
+from __future__ import annotations
+
+import copy
+from typing import Any
+
+SCHEMA_VERSION = 1
+PROVIDERS = ("claude", "codex", "agy")
+ROLES = ("planner", "implementer", "qa")
+SIZES = ("S", "M", "L")
+TESTERS = ("user", "agent", "both", "checks_only")
+
+# Vendors behind each provider CLI. Cross-vendor review compares vendors, not CLIs.
+VENDOR = {"claude": "anthropic", "codex": "openai", "agy": "google"}
+
+DEFAULT_SECRETS = [
+    "local.properties",
+    "**/local.properties",
+    "keystore.properties",
+    "**/keystore.properties",
+    "secrets.properties",
+    "**/secrets.properties",
+    "**/google-services.json",
+    "**/GoogleService-Info.plist",
+    ".env",
+    ".env.*",
+    "**/.env",
+    "**/.env.*",
+    "**/*.keystore",
+    "**/*.jks",
+    "**/*.p12",
+    "**/*.p8",
+    "**/*.pem",
+    "**/*.mobileprovision",
+    "**/Secrets.xcconfig",
+    "**/*.secrets.xcconfig",
+]
+
+DEFAULT_PROTECTED = [
+    "**/build.gradle",
+    "**/build.gradle.kts",
+    "settings.gradle",
+    "settings.gradle.kts",
+    "gradle.properties",
+    "gradle/libs.versions.toml",
+    "gradle/wrapper/**",
+    "build-logic/**",
+    "buildSrc/**",
+    "**/AndroidManifest.xml",
+    "**/proguard-rules.pro",
+    "**/Info.plist",
+    "**/*.entitlements",
+    "**/PrivacyInfo.xcprivacy",
+    "**/Podfile",
+    "**/Package.swift",
+    "pubspec.yaml",
+    "package.json",
+    "app.json",
+    "app.config.js",
+    "app.config.ts",
+    "eas.json",
+    ".github/**",
+    "fastlane/**",
+]
+
+DEFAULT_GENERATED = [
+    "**/build/**",
+    "**/generated/**",
+    "**/.dart_tool/**",
+    "**/*.g.dart",
+    "**/*.freezed.dart",
+    "**/*.mocks.dart",
+    "**/DerivedData/**",
+    "**/Pods/**",
+    "**/node_modules/**",
+]
+
+DEFAULT_GLOBAL: dict[str, Any] = {
+    "schema_version": SCHEMA_VERSION,
+    "lead": {"provider": "claude", "name": "Lead", "language": "en"},
+    "roles": {
+        "planner": {"providers": ["claude", "codex", "agy"]},
+        "implementer": {"providers": ["agy", "claude", "codex"]},
+        "qa": {"providers": ["codex", "claude", "agy"]},
+    },
+    # models.<provider>.<role>.<size> = model name. Empty means "the CLI's default".
+    "models": {
+        provider: {role: {size: "" for size in SIZES} for role in ROLES} for provider in PROVIDERS
+    },
+    "budget": {"S": 60000, "M": 400000, "L": 1200000},
+    "limits": {
+        "qa_rounds": 2,
+        "build_fix_attempts": 3,
+        "question_rounds": 3,
+        "agent_timeout_min": 30,
+        "build_timeout_min": 20,
+    },
+    "device": {"tester": "user", "smoke_launch": False, "crash_capture": False},
+    "git": {"allow_commit": False, "allow_push": False},
+    "debug": {"enabled": True, "retention_days": 14},
+    "privacy": {"allowed_providers": list(PROVIDERS)},
+}
+
+DEFAULT_PROJECT: dict[str, Any] = {
+    "schema_version": SCHEMA_VERSION,
+    "project": {"platforms": [], "variant": "debug", "backend_env": "staging"},
+    "paths": {
+        "secrets": list(DEFAULT_SECRETS),
+        "protected": list(DEFAULT_PROTECTED),
+        "generated": list(DEFAULT_GENERATED),
+    },
+    "locales": {"supported": ["en"]},
+    "checks": {"definition_of_done": ["compile", "lint", "impacted_tests", "detectors"]},
+}
+
+
+def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    """Return a new dict: `override` wins; nested tables are merged key by key."""
+    out = copy.deepcopy(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = deep_merge(out[key], value)
+        else:
+            out[key] = copy.deepcopy(value)
+    return out
+
+
+def validate(cfg: dict[str, Any]) -> list[str]:
+    """Return human-readable problems. An empty list means the config is valid."""
+    problems: list[str] = []
+    lead = cfg.get("lead", {})
+    if lead.get("provider") not in PROVIDERS:
+        problems.append(f"lead.provider must be one of {', '.join(PROVIDERS)}")
+    allowed = cfg.get("privacy", {}).get("allowed_providers", list(PROVIDERS))
+    for name in allowed:
+        if name not in PROVIDERS:
+            problems.append(f"privacy.allowed_providers has an unknown provider: {name}")
+    for role in ROLES:
+        chain = cfg.get("roles", {}).get(role, {}).get("providers", [])
+        if not chain:
+            problems.append(f"roles.{role}.providers is empty")
+        for name in chain:
+            if name not in PROVIDERS:
+                problems.append(f"roles.{role}.providers has an unknown provider: {name}")
+        if chain and not any(name in allowed for name in chain):
+            problems.append(f"roles.{role}: none of its providers is allowed for this project")
+    tester = cfg.get("device", {}).get("tester", "user")
+    if tester not in TESTERS:
+        problems.append(f"device.tester must be one of {', '.join(TESTERS)}")
+    for size in SIZES:
+        value = cfg.get("budget", {}).get(size)
+        if value is not None and (not isinstance(value, int) or value <= 0):
+            problems.append(f"budget.{size} must be a positive whole number of tokens")
+    return problems
+
+
+def warnings(cfg: dict[str, Any]) -> list[str]:
+    """Things that are allowed but deserve attention."""
+    notes: list[str] = []
+    impl = cfg.get("roles", {}).get("implementer", {}).get("providers", [])
+    qa = cfg.get("roles", {}).get("qa", {}).get("providers", [])
+    if impl and qa and VENDOR.get(impl[0]) == VENDOR.get(qa[0]):
+        notes.append(
+            "The first QA provider has the same vendor as the first implementer. "
+            "Reviews are stronger when the vendors differ."
+        )
+    return notes

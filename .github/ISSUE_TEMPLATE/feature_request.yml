@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest an idea or a new platform tool.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What is hard or impossible today?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How should mobile-harness solve it?
+    validations:
+      required: true
+  - type: textarea
+    id: links
+    attributes:
+      label: Official sources
+      description: For a new skill or MCP server, link its repository, license and telemetry docs.

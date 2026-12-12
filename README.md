@@ -1,0 +1,166 @@
+<h1 align="center">mobile-harness</h1>
+
+<p align="center">
+  <b>One lead. A cross-vendor agent team. Zero-token gates.</b><br/>
+  The safety and quality harness for AI coding agents on mobile apps:
+  Android, iOS, Kotlin Multiplatform, Flutter and React Native.
+</p>
+
+<p align="center">
+  <a href="https://github.com/Hamoda96/mobile-harness/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Hamoda96/mobile-harness/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
+  <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-blue.svg">
+  <img alt="Zero runtime dependencies" src="https://img.shields.io/badge/runtime%20deps-0-brightgreen.svg">
+  <img alt="No telemetry" src="https://img.shields.io/badge/telemetry-none-brightgreen.svg">
+</p>
+
+> **Status: pre-release, built in the open.** v0.1 (the core and Android) is in progress, and
+> this page describes it. iOS, KMP, Flutter and React Native follow (see the [roadmap](#roadmap)).
+> Watch the repository to hear when v0.1 ships.
+
+---
+
+## Why
+
+A single AI agent that writes the code, runs the checks and reviews itself will happily
+mark its own homework. On mobile that is expensive: the build is green, but the app
+crashes on launch, a Room migration is missing, a new permission blocks the store
+review, or the Arabic layout breaks.
+
+**mobile-harness** puts an engineering process around the agents you already use:
+
+- **A lead you talk to**, running on Claude Code, Codex or Antigravity.
+- **A team behind it**: a Planner, an Implementer and a QA reviewer, each on the vendor and model you choose.
+- **Code, not prompts, enforces the process**: plan approval, snapshots, checks, evidence and reviews.
+
+## What makes it different
+
+| | |
+|---|---|
+| 🧑‍⚖️ **Cross-vendor review** | The reviewer always comes from a different vendor than the author, so they do not share blind spots. |
+| 🧪 **The harness runs the checks** | Build, lint and impacted tests run outside the model, for zero tokens. Results are bound to an exact snapshot hash. An agent saying "all tests pass" counts for nothing. |
+| 🚫 **Tamper-proof tests** | Editing an existing test, adding `@Ignore`, suppressing lint or re-recording a screenshot is flagged, and needs a reason or your approval. |
+| 📱 **Mobile-aware detectors** | Missing database migrations, new permissions, privacy manifest changes, SDK level changes, duplicate libraries, hardcoded strings and RTL issues. |
+| 🧾 **Evidence-first QA** | Every acceptance criterion gets a test, a screenshot, a log or a check. The report shows what was verified ✓ and what was not ⚠. |
+| 🔐 **Safety guard on every agent** | Native hooks in all three CLIs: no reading secrets, no store uploads, no pushes and no destructive commands without your one-time approval. |
+| ⛽ **Quota-aware fallback** | When a vendor hits its limit, the role moves to the next vendor you allowed, and resumes from the task file. |
+| 🏛️ **Architecture-aware** | Detects your architecture (MVVM, MVI, Bloc, TCA…), keeps legacy code in its existing style, and offers official options for new projects. |
+| 🧩 **Official tools, curated** | Installs each platform's official agent skills and MCP servers, pinned, scanned and with telemetry off. |
+
+## How a task flows
+
+```mermaid
+flowchart LR
+    U([You]) -->|request| L[Lead]
+    L -->|size S| I1[Implementer]
+    I1 --> G1{{Zero-token gates}}
+    G1 --> R1([Short report])
+
+    L -->|size M or L| P[Planner]
+    P -->|questions, plan, acceptance criteria| A{You approve}
+    A --> I[Implementer]
+    I --> S[(Snapshot<br/>tree hash)]
+    S --> G{{Gates + detectors}}
+    G --> Q[QA<br/>other vendor]
+    Q -->|FAIL, max 2| I
+    Q -->|PASS| T([You test])
+    T --> RP([Review pack])
+    RP --> C{You decide:<br/>commit, push or drop}
+```
+
+- **Small tasks** skip the Planner and QA, unless the change hits a risk trigger (a schema, a permission, a dependency, shared code…). Then the size is raised automatically.
+- **No commits during work.** The harness snapshots the working tree with a temporary git index, so your branch and index are never touched.
+- **You test on the device by default.** The agent tests on a device only when you ask.
+
+## Platform support
+
+| Platform | Detect | Gates | Device | Status |
+|---|---|---|---|---|
+| Android | ✅ | ✅ Gradle compile, lint, impacted unit tests | agent-device | **v0.1** |
+| iOS | ✅ | MobileBuildMCP, SwiftLint, target tests | agent-device | v0.2 |
+| Kotlin Multiplatform | ✅ | Android + iOS targets | agent-device | v0.2 |
+| Flutter | ✅ | `flutter analyze`, related tests, goldens | agent-device, Maestro | v0.3 |
+| React Native / Expo | ✅ | `tsc`, ESLint, `jest --findRelatedTests` | agent-device, Maestro | v0.3 |
+
+## Quickstart
+
+> Requires Python 3.11+, git, and at least one of: Claude Code, Codex CLI, Antigravity CLI.
+> Not on PyPI yet: v0.1 will be the first release.
+
+```bash
+pipx install mobile-harness        # or: uv tool install mobile-harness
+
+mobile-harness setup global        # once per machine: CLIs, lead, team, accounts, defaults
+cd path/to/your/app
+mobile-harness setup project       # once per project: scan, architecture, tools, rules
+mobile-harness doctor              # verify every agent sees the right things
+```
+
+Then open your lead in its CLI (for example `claude`) and talk to it:
+
+```
+> Add an empty state to the orders screen.
+```
+
+## Safety model
+
+mobile-harness assumes an agent can be wrong, can be tricked, and can cut corners.
+
+- **Secrets are never read** by agents: deny rules in every guard, masking in every diff sent to a model.
+- **Irreversible actions need you**: store uploads, Remote Config publishes, push sends, user changes, paid builds and `git push` are blocked until you approve that exact command once.
+- **Read-only roles are enforced by the CLI itself**: the Planner and QA run in read-only modes.
+- **Untrusted code stays untrusted**: other people's pull requests are reviewed from the diff only.
+- **Zero telemetry**: mobile-harness sends nothing anywhere.
+
+Read more in [SECURITY.md](SECURITY.md).
+
+## Configuration at a glance
+
+```toml
+# ~/.mobile-harness/config.toml  (global; each project can override)
+[lead]
+provider = "claude"        # claude | codex | agy
+name = "Lead"
+language = "en"
+
+[roles.planner]
+providers = ["claude", "codex", "agy"]     # fallback order
+[roles.implementer]
+providers = ["agy", "claude", "codex"]
+[roles.qa]
+providers = ["codex", "claude", "agy"]     # always a different vendor than the implementer
+
+[git]
+allow_commit = false
+allow_push = false
+
+[device]
+tester = "user"            # user | agent | both | checks_only
+```
+
+## Documentation
+
+The guides are written together with v0.1: concepts, architecture, safety, configuration
+and the Android platform guide.
+
+## Roadmap
+
+- **v0.1**: the core, all three providers, and Android end to end.
+- **v0.2**: iOS and Kotlin Multiplatform.
+- **v0.3**: Flutter and React Native.
+- **v1.0**: published evaluations and complete docs.
+- **Later**: crash-to-fix from Crashlytics or Sentry, design-to-code from Figma, release checklists, CI parity.
+
+## Contributing
+
+Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first.
+
+## Acknowledgements
+
+Ideas from [android-agent-harness](https://github.com/rabee-elkholy/android-agent-harness),
+agent-conductor, GitHub Spec Kit, the BMAD Method and superpowers shaped this project.
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## License
+
+[MIT](LICENSE) © 2026 Mahmoud Hamoda

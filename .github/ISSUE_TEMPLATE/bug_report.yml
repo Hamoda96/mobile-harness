@@ -1,0 +1,52 @@
+name: Bug report
+description: Something does not work as described.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. mobile-harness ...
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: mobile-harness version
+      description: Output of `mobile-harness --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [macOS, Linux, Windows, Windows (WSL)]
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: App platform
+      multiple: true
+      options: [Android, iOS, Kotlin Multiplatform, Flutter, React Native / Expo, Not related]
+  - type: textarea
+    id: clis
+    attributes:
+      label: Agent CLIs and versions
+      description: For example `claude --version`, `codex --version`, `agy --version`.
+  - type: textarea
+    id: debug
+    attributes:
+      label: Debug report (optional)
+      description: >
+        `mobile-harness debug report` builds a bundle with secrets removed.
+        Read it before you attach it, and remove anything you do not want to share.
