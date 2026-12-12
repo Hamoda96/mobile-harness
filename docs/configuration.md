@@ -70,6 +70,14 @@ serial = ""             # Android: which device, when more than one is connected
 [git]
 allow_commit = false    # may a finished task be committed when you ask?
 allow_push = false      # may it be pushed when you ask?
+account = ""            # set per project: the GitHub account it uses (see accounts.md)
+
+[accounts.work]         # your GitHub accounts; no tokens, gh keeps them
+login = "me-at-acme"    # the GitHub user
+name = "My Name"        # the name on commits
+email = "me@acme.example"
+host = "github.com"
+ssh_key = ""            # the private key for SSH remotes, if any
 
 [debug]
 enabled = true          # a local log, secrets removed
@@ -108,6 +116,9 @@ definition_of_done = ["compile", "lint", "impacted_tests", "style", "screenshots
 
 [privacy]
 allowed_providers = ["claude"]   # only these vendors may see this project's code
+
+[git]
+account = "work"          # set by `mobile-harness account use work`
 ```
 
 Any global key can also be set per project, for example `[budget]` or `[git]`.

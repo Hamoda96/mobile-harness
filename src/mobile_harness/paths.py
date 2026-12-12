@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 PROJECT_DIRNAME = ".mobile-harness"
@@ -80,3 +81,13 @@ class ProjectPaths:
         for folder in (self.dir, self.tasks_active, self.debug, self.approvals):
             folder.mkdir(parents=True, exist_ok=True)
         return self
+
+    def new_backup(self, prefix: str) -> Path:
+        """A backup path that is not taken yet: backups/<prefix>-<time>[-N]. Not created."""
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        folder = self.dir / "backups"
+        path, number = folder / f"{prefix}-{stamp}", 1
+        while path.exists():
+            number += 1
+            path = folder / f"{prefix}-{stamp}-{number}"
+        return path

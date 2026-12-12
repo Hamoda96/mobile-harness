@@ -6,7 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .. import architecture, coexist, config, mcp, skills
+from .. import accounts, architecture, coexist, config, mcp, skills
 from ..architecture import Report
 from ..config.schema import (
     DEFAULT_DONE,
@@ -43,6 +43,9 @@ ROLE_HELP = {
 
 
 CLI_DEFAULT = "the CLI's default model"
+OWN_IDENTITY = "None: the computer's own git name and email"
+OTHER_LOGIN = "Another GitHub user"
+NO_KEY = "No key (HTTPS, or your default SSH key)"
 
 
 def _pick_models(p: Prompter, cfg: dict[str, Any], provider: str, offered: list[str]) -> None:
@@ -95,6 +98,44 @@ def _models(p: Prompter, cfg: dict[str, Any], allowed: list[str]) -> None:
         p.say(f"{provider}:\n" + "\n".join(provider_models.summary(cfg, provider)))
 
 
+def _accounts(p: Prompter, cfg: dict[str, Any]) -> None:
+    """GitHub accounts (for example personal and work). Tokens stay in gh, never here."""
+    found = accounts.load(cfg)
+    signed_in = accounts.gh_logins()
+    if found:
+        p.say("Your GitHub accounts: " + "; ".join(a.label() for a in found.values()))
+    waiting = [login for login in signed_in if login not in {a.login for a in found.values()}]
+    if waiting:
+        p.say("gh is signed in as: " + ", ".join(waiting))
+    question = "Add another GitHub account?" if found else "Add your GitHub account(s)?"
+    default = bool(waiting)
+    while p.confirm(f"{question} (each project then picks one)", default):
+        login = p.choose("Which GitHub user?", [*waiting, OTHER_LOGIN]) if waiting else ""
+        if not waiting or login == OTHER_LOGIN:
+            login = p.text("GitHub user name")
+        account_id = p.text("A short name for it (for example personal or work)", "personal")
+        while not accounts.ID.match(account_id):
+            account_id = p.text("Use lowercase letters, digits, - or _", "personal")
+        first = not cfg.get("accounts")
+        name = p.text("Name on commits", snapshot.global_git_value("user.name") if first else "")
+        email = p.text("Email on commits", snapshot.global_git_value("user.email") if first else "")
+        keys = accounts.ssh_keys()
+        key = p.choose("SSH key for SSH remotes", [NO_KEY, *keys], NO_KEY) if keys else NO_KEY
+        account = accounts.Account(
+            account_id, login, name, email, "github.com", "" if key == NO_KEY else key
+        )
+        problems = accounts.problems({"accounts": {account_id: account.to_cfg()}})
+        if problems:
+            p.say("Not added: " + "; ".join(problems))
+        else:
+            cfg.setdefault("accounts", {})[account_id] = account.to_cfg()
+            p.say(f"Added {account.label()}")
+            if login not in signed_in:
+                p.say("For HTTPS remotes, sign gh in to it too: gh auth login")
+        waiting = [w for w in waiting if w != login]
+        question, default = "Add another GitHub account?", bool(waiting)
+
+
 def setup_global(p: Prompter) -> dict[str, Any]:
     cfg = config.load_global() if global_config_path().exists() else deep_merge(DEFAULT_GLOBAL, {})
     p.say("mobile-harness global setup. This runs once per machine.\n")
@@ -135,6 +176,7 @@ def setup_global(p: Prompter) -> dict[str, Any]:
     cfg["git"]["allow_push"] = p.confirm(
         "May the harness push after you approve it in your terminal?", cfg["git"]["allow_push"]
     )
+    _accounts(p, cfg)
     cfg["debug"]["enabled"] = p.confirm(
         "Keep a local debug log (secrets removed, deleted after 14 days)?",
         cfg["debug"]["enabled"],
@@ -383,6 +425,36 @@ def _mcp(p: Prompter, root: Path, cfg: dict[str, Any]) -> None:
             p.say(f"  {change.rel}: added {', '.join(change.added)}")
 
 
+def _account(p: Prompter, root: Path, cfg: dict[str, Any], global_cfg: dict[str, Any]) -> None:
+    """Which GitHub account this project uses: its name, email and key, in .git/config."""
+    found = accounts.load(global_cfg)
+    if not found:
+        return
+    where = accounts.remote(root)
+    current = accounts.chosen_id(root, cfg)
+    owner = where.owner.lower() if where else ""
+    suggested = current or next((a.id for a in found.values() if a.login.lower() == owner), "")
+    remote_text = f" (remote: {where.host}/{where.path})" if where else ""
+    pick = p.choose(
+        f"Which GitHub account does this project use?{remote_text}",
+        [*found, OWN_IDENTITY],
+        suggested if suggested in found else OWN_IDENTITY,
+    )
+    account = found.get(pick)
+    chosen = accounts.plan(root, account)
+    for note in chosen.notes:
+        p.say(f"Note: {note}")
+    if chosen.changes:
+        p.say("This repository's git config (.git/config) changes:")
+        for line in chosen.lines():
+            p.say(line)
+        if not p.confirm("Change it? (a backup is kept)", True):
+            p.say("Later: mobile-harness account use <id>")
+            return
+    accounts.apply(root, chosen)
+    cfg.setdefault("git", {})["account"] = account.id if account else ""
+
+
 def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
     paths = ProjectPaths(root)
     existing = config.load_project(paths) if paths.config.exists() else {}
@@ -449,6 +521,7 @@ def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
             "Which ones may?", allowed, allowed[:1]
         )
 
+    _account(p, root, cfg, global_cfg)
     _other_setups(p, root, cfg, global_cfg.get("lead", {}).get("provider", ""))
 
     paths.ensure()

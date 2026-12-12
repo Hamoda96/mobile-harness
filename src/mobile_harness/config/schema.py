@@ -107,9 +107,12 @@ DEFAULT_GLOBAL: dict[str, Any] = {
         "crash_capture": False,  # read the app's crashes while you test a change
         "serial": "",  # which device, when several are connected
     },
-    "git": {"allow_commit": False, "allow_push": False},
+    # git.account: the GitHub account a project uses ("" = the computer's own git identity).
+    "git": {"allow_commit": False, "allow_push": False, "account": ""},
     "debug": {"enabled": True, "retention_days": 14},
     "privacy": {"allowed_providers": list(PROVIDERS)},
+    # accounts.<id> = {login, name, email, host, ssh_key}. No tokens: gh keeps them.
+    "accounts": {},
 }
 
 # The zero-token checks a change must pass before QA. style and screenshots run only when
@@ -172,6 +175,9 @@ def validate(cfg: dict[str, Any]) -> list[str]:
         if value is not None and (not isinstance(value, int) or value <= 0):
             problems.append(f"budget.{size} must be a positive whole number of tokens")
     problems += architecture.problems(cfg)
+    from .. import accounts  # late: accounts imports the core, which imports this module
+
+    problems += accounts.problems(cfg)
     from ..providers import models  # late: the providers package imports this module
 
     problems += models.problems(cfg)

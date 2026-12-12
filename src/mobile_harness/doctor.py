@@ -7,7 +7,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import architecture, coexist, config, mcp, skills
+from . import accounts, architecture, coexist, config, mcp, skills
 from .core import snapshot
 from .paths import ProjectPaths, find_project_root
 from .platforms import kmp
@@ -55,6 +55,7 @@ def global_checks() -> list[Line]:
         )
     )
     cfg = config.load_global()
+    lines += [Line(ok, "account", detail, fix) for ok, detail, fix in accounts.global_lines(cfg)]
     allowed = cfg.get("privacy", {}).get("allowed_providers", list(REGISTRY))
     health = Health()
     for name, provider in REGISTRY.items():
@@ -195,6 +196,9 @@ def project_checks(start: Path | None = None) -> list[Line]:
             Line(ok, "mcp", detail, fix)
             for ok, detail, fix in mcp.doctor_lines(root, platforms, providers)
         ]
+    lines += [
+        Line(ok, "account", detail, fix) for ok, detail, fix in accounts.doctor_lines(root, cfg)
+    ]
     if "android" in detection.platforms:
         lines += device_checks(root, cfg)
     lines += coexistence_checks(root, cfg)

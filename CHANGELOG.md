@@ -102,6 +102,13 @@ and the project uses [Semantic Versioning](https://semver.org/).
   trusted yet, and core servers that are not added.
 - Team agents on Claude Code may use the safe tools of catalog servers without a prompt:
   reading tools for every role, build and test tools for the Implementer.
+- GitHub accounts: `mobile-harness account` keeps your accounts (for example personal and
+  work) and each project picks one. It sets the repository's own commit name and email,
+  the account's SSH key, or for HTTPS a credential helper that gets the token from gh, so
+  no token is stored. Changes are shown first, backed up, and given back by
+  `account use none` and `uninstall`. Setup asks for the accounts and each project's
+  choice; doctor checks the identity, the key, the helper and gh's active account.
+- When mobile-harness reads a pull request with gh, it uses the project's account.
 
 ### Changed
 - SwiftUI's `Text("...")` is no longer reported as hardcoded text: it is localized by
@@ -120,6 +127,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
   may only use tools that read, tools that change things elsewhere (tickets, messages,
   deploys, installs) ask first, and tools that write files follow the file rules. It asks
   before `mobile-harness mcp add|remove`. `uninstall` takes out the servers it added.
+- The guard denies `git credential`, git's credential helpers, `mobile-harness
+  git-credential` and keyring reads (`secret-tool lookup`), and asks before
+  `mobile-harness account add|remove|use`.
 
 ### Fixed
 - The guard now sees Antigravity's MCP calls, which go through one tool

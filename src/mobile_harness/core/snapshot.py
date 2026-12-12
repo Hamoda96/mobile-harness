@@ -47,6 +47,12 @@ def head(root: Path) -> str | None:
     return result.stdout.strip() or None
 
 
+def global_git_value(key: str) -> str:
+    """A value from your global git config ("" when it is not set)."""
+    result = proc.run(["git", "config", "--global", "--get", key])
+    return result.stdout.strip() if result.ok else ""
+
+
 def git_path(root: Path, name: str) -> Path:
     out = git(root, "rev-parse", "--git-path", name).stdout.strip()
     path = Path(out)
