@@ -19,7 +19,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import architecture, config, conventions, proc, skills
+from .. import architecture, config, conventions, mcp, proc, skills
 from ..config.schema import DEFAULT_DONE, ROLES, VENDOR
 from ..debuglog import DebugLog
 from ..detectors import Finding, Severity, run_all
@@ -259,6 +259,9 @@ class Harness:
                 resume=previous.get("session") if previous.get("provider") == provider else None,
                 timeout_s=float(self.cfg.get("limits", {}).get("agent_timeout_min", 30)) * 60,
                 env={"MOBILE_HARNESS_ROLE": role, "MOBILE_HARNESS_TASK": task.id},
+                allowed_tools=tuple(mcp.claude_agent_tools(self.root, write))
+                if provider == "claude"
+                else (),
             )
 
         outcome = run_role(

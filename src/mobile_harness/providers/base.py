@@ -37,6 +37,7 @@ class AgentCall:
     resume: str | None = None  # session to continue (same provider only)
     timeout_s: float = 30 * 60
     allowed_commands: tuple[str, ...] = READ_ONLY_COMMANDS
+    allowed_tools: tuple[str, ...] = ()  # MCP tools it may use without asking
     env: dict[str, str] = field(default_factory=dict)
 
 

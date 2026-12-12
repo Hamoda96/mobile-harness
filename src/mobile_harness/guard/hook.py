@@ -30,6 +30,7 @@ from ..config.schema import DEFAULT_GLOBAL, DEFAULT_PROJECT, deep_merge
 from ..core.approvals import Approvals
 from ..debuglog import DebugLog
 from ..paths import ProjectPaths, find_project_root
+from . import mcp_rules
 from .globs import matches
 from .policy import ALLOW, SUBAGENT_ROLES, Decision, Policy, Verdict, _strongest
 
@@ -122,14 +123,31 @@ def tool_call(event: dict[str, Any]) -> tuple[str, dict[str, Any]]:
             raw_input = json.loads(raw_input)
         except ValueError:
             raw_input = {"input": raw_input}
-    return tool, raw_input if isinstance(raw_input, dict) else {"input": raw_input}
+    if not isinstance(raw_input, dict):
+        raw_input = {"input": raw_input}
+    if tool == "call_mcp_tool":
+        # Antigravity calls most MCP tools through one tool; name it like the other CLIs.
+        server, name = raw_input.get("ServerName"), raw_input.get("ToolName")
+        if isinstance(server, str) and isinstance(name, str) and server and name:
+            arguments = raw_input.get("Arguments")
+            if isinstance(arguments, str):
+                try:
+                    arguments = json.loads(arguments)
+                except ValueError:
+                    arguments = {"input": arguments}
+            tool = f"mcp__{server}__{name}"
+            raw_input = arguments if isinstance(arguments, dict) else {"input": arguments}
+    return tool, raw_input
 
 
 def extract_actions(event: dict[str, Any]) -> list[Action]:
     tool, tool_input = tool_call(event)
     actions: list[Action] = []
 
-    if tool.startswith(("mcp__", "mcp_")):
+    # A call_mcp_tool left without its server and tool names is still checked as MCP.
+    is_mcp = tool.startswith(("mcp__", "mcp_")) or tool == "call_mcp_tool"
+    mcp_tool = mcp_rules.parse(tool) if is_mcp else None
+    if mcp_tool is not None:
         actions.append(Action("mcp", tool))
 
     for text in _strings(tool_input):
@@ -154,6 +172,8 @@ def extract_actions(event: dict[str, Any]) -> list[Action]:
         kind = "edit" if EDIT_TOOLS.search(tool) and not READ_TOOLS.fullmatch(tool) else "read"
         if tool.lower() in ("grep", "glob", "ls", "search_file_content", "list_directory"):
             kind = "read"
+        if mcp_tool is not None:
+            kind = "edit" if mcp_tool.writes_files else "read"
         actions.extend(Action(kind, path) for path in paths)
     return actions
 

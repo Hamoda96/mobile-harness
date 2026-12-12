@@ -6,7 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .. import architecture, coexist, config, skills
+from .. import architecture, coexist, config, mcp, skills
 from ..architecture import Report
 from ..config.schema import (
     DEFAULT_DONE,
@@ -359,6 +359,30 @@ def _skills(p: Prompter, root: Path, cfg: dict[str, Any]) -> None:
         p.say(f"Not installed: {name}, {why}")
 
 
+def _mcp(p: Prompter, root: Path, cfg: dict[str, Any]) -> None:
+    """Offer the core MCP servers for the platforms, written for every allowed CLI."""
+    providers = cfg.get("privacy", {}).get("allowed_providers", list(PROVIDERS))
+    offered = mcp.recommended(root, cfg["project"]["platforms"], providers)
+    if not offered:
+        return
+    p.say("MCP servers fit this project (official, pinned, telemetry off):")
+    for server in offered:
+        p.say("\n".join(mcp.preview(server)))
+    later = "Later: mobile-harness mcp add --recommended"
+    if not p.confirm(f"Add them for {', '.join(providers)}? Devices still ask you first.", True):
+        p.say(later)
+        return
+    try:
+        changes = mcp.plan(root, offered, [], providers)
+    except mcp.McpError as exc:
+        p.say(f"Skipped: {exc} {later}")
+        return
+    mcp.apply(root, changes)
+    for change in changes:
+        if change.added:
+            p.say(f"  {change.rel}: added {', '.join(change.added)}")
+
+
 def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
     paths = ProjectPaths(root)
     existing = config.load_project(paths) if paths.config.exists() else {}
@@ -441,6 +465,7 @@ def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
     scan(root, cfg)
     p.say(f"Wrote {paths.understanding}")
     _skills(p, root, cfg)
+    _mcp(p, root, cfg)
     if p.confirm("Add the Lead's instructions to AGENTS.md and CLAUDE.md?", True):
         merged = config.effective(global_cfg, cfg)
         for change in generator.sync_project(root, merged):

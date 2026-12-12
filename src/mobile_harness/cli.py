@@ -385,6 +385,116 @@ def cmd_skills(args: argparse.Namespace) -> int:
     return EXIT_OK if outcome.ok else EXIT_FAIL
 
 
+def cmd_mcp(args: argparse.Namespace) -> int:
+    from . import mcp, skills
+
+    root = find_project_root()
+    if root is None:
+        print("Run this inside your app's git repository.")
+        return EXIT_FAIL
+    paths = ProjectPaths(root)
+    project_cfg = config.load_project(paths) if paths.config.exists() else {}
+    cfg = config.effective(config.load_global(), project_cfg)
+    platforms = skills.platform_list(cfg, root)
+    providers = list(cfg.get("privacy", {}).get("allowed_providers", list(PROVIDERS)))
+    action = args.mcp_action
+    if action == "list":
+        print("\n".join(mcp.describe(root, platforms, providers)))
+        return EXIT_OK
+    if action == "check":
+        lines = mcp.doctor_lines(root, platforms, providers)
+        for ok, detail, fix in lines:
+            mark = {True: "✓", False: "✗", None: "⚠"}[ok]
+            print(f"{mark} {detail}" + (f"\n    fix: {fix}" if fix and ok is not True else ""))
+        if not lines:
+            print("No MCP servers added by mobile-harness.")
+        return EXIT_FAIL if any(ok is False for ok, _, _ in lines) else EXIT_OK
+    names = list(dict.fromkeys(args.names or []))
+    adding: list[mcp.Server] = []
+    removing: list[str] = []
+    if action == "remove":
+        ours = {n for entries in mcp.managed(root).values() for n in entries}
+        unknown = [n for n in names if n not in ours]
+        if not names or unknown:
+            print(
+                f"Not added by mobile-harness: {', '.join(unknown)}"
+                if unknown
+                else "Name the servers. See: mobile-harness mcp list"
+            )
+            return EXIT_FAIL
+        removing = names
+    else:
+        if args.recommended:
+            names += [s.name for s in mcp.recommended(root, platforms, providers)]
+            if not names:
+                print("Nothing to add: the recommended servers are there or cannot run here.")
+                return EXIT_OK
+        if not names:
+            print("Name the servers, or use --recommended. See: mobile-harness mcp list")
+            return EXIT_FAIL
+        unknown = [n for n in names if mcp.find(n) is None]
+        if unknown:
+            print(f"Not in the catalog: {', '.join(unknown)}. See: mobile-harness mcp list")
+            return EXIT_FAIL
+        for name in dict.fromkeys(names):
+            server = mcp.find(name)
+            assert server is not None
+            problems = mcp.missing_needs(server)
+            if problems:
+                print(f"{server.name}: not added, {'; '.join(problems)}.")
+                continue
+            adding.append(server)
+        if not adding:
+            return EXIT_FAIL
+    store = TaskStore(paths) if paths.config.exists() else None
+    if store is not None and store.active() is not None:
+        print("A task is open. Finish or close it first, so its changes stay apart.")
+        return EXIT_FAIL
+    try:
+        changes = mcp.plan(root, adding, removing, providers)
+    except mcp.McpError as exc:
+        print(f"Nothing changed: {exc}")
+        return EXIT_FAIL
+    for server in adding:
+        print("\n".join(mcp.preview(server)))
+    for change in changes:
+        for name in change.skipped:
+            print(f"{change.rel}: left alone, you defined {name} yourself")
+    if not any(c.added or c.removed for c in changes):
+        print("Nothing to change.")
+        return EXIT_OK
+    for change in changes:
+        print(f"\n{change.diff()}", end="")
+        if change.tracked:
+            print(f"Note: {change.rel} is in git, so your team gets this change when you commit.")
+    if not args.yes:
+        if not sys.stdin.isatty():
+            print("\nNothing changed. Add --yes to go ahead.")
+            return EXIT_FAIL
+        if input("\nGo ahead? [y/N] ").strip().lower() not in ("y", "yes"):
+            print("Nothing changed.")
+            return EXIT_OK
+    backup = mcp.apply(root, changes)
+    if paths.config.exists():
+        from .rules import generator
+
+        generator.sync_project(root, cfg)  # AGENTS.md names the servers and the device rule
+    for change in changes:
+        done = [f"added {n}" for n in change.added] + [f"removed {n}" for n in change.removed]
+        if done:
+            print(f"✓ {change.rel}: {', '.join(done)}")
+    if backup is not None:
+        print(f"Backup of the old files: {backup.relative_to(root).as_posix()}")
+    if adding:
+        print("Start a new agent session to load them.")
+        if (
+            any(c.cli == "codex" and c.added for c in changes)
+            and mcp.codex_trusted(root) is not True
+        ):
+            print("Codex loads them only after you trust this project (open codex here once).")
+    return EXIT_OK
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     """Run the zero-token gates on the current changes (against HEAD, or the task's start)."""
     from .core import snapshot
@@ -639,6 +749,10 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
     if root is not None:
         for name in generator.remove_project(root):
             print(f"removed the mobile-harness block from {name}")
+        from . import mcp
+
+        for name in mcp.remove_all(root):
+            print(f"removed the MCP servers mobile-harness added from {name}")
         turned_on = coexist.resume_kit_hooks(root)
         if turned_on:
             print(f"turned the {coexist.KIT} kit's agy hooks back on: {', '.join(turned_on)}")
@@ -705,6 +819,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     skills_cmd.add_argument("--yes", action="store_true", help="do not ask before changing")
     skills_cmd.set_defaults(func=cmd_skills)
+    mcp_cmd = sub.add_parser(
+        "mcp", help="MCP servers for the agent CLIs: one definition, written for each CLI"
+    )
+    mcp_cmd.add_argument(
+        "mcp_action", nargs="?", choices=["list", "add", "remove", "check"], default="list"
+    )
+    mcp_cmd.add_argument("names", nargs="*", help="server names, as `mcp list` shows them")
+    mcp_cmd.add_argument(
+        "--recommended", action="store_true", help="add: the servers that fit this project"
+    )
+    mcp_cmd.add_argument("--yes", action="store_true", help="do not ask before changing")
+    mcp_cmd.set_defaults(func=cmd_mcp)
     check = sub.add_parser("check", help="run the zero-token checks on the current changes")
     check.add_argument("--detectors-only", action="store_true", help="skip the build")
     check.add_argument("--json", action="store_true")

@@ -35,7 +35,7 @@ flowchart TB
 | `core/ledger.py` | Every agent run with its tokens, cost and duration. |
 | `core/report.py` | Questions, plans and the review pack, as text. |
 | `providers/` | One adapter per CLI: the command, the output parser, error classification, fallback and cooldowns, the models each CLI offers, and the agy quota check. |
-| `guard/` | The policy (allow, ask, deny), the shell command parser, and the hook protocol of each CLI. |
+| `guard/` | The policy (allow, ask, deny), the shell command parser, what each MCP tool does (`mcp_rules.py`), and the hook protocol of each CLI. |
 | `detectors/` | Diff-based checks that cost no tokens. |
 | `platforms/` | Platform detection, and the Android adapter (project model, impacted modules, Gradle, output parsing, the library stack, doctor). |
 | `rules/` | The Lead's instructions and the role prompts, and the files they are written to. |
@@ -44,6 +44,8 @@ flowchart TB
 | `sources.py` | Reads a project's source files once, skipping build output, dependencies, tests and generated code. |
 | `conventions.py` | The commit style, ticket keys, branch prefixes and templates, and the suggested commit message. |
 | `coexist.py` | Other agent setups in the project, and pausing the older Android kit's agy hooks. |
+| `skills/` | The catalog of reviewed agent skills, their hash check, the content review and the installer. |
+| `mcp/` | The catalog of MCP servers, and writing one definition into each CLI's project config. |
 | `redact.py`, `debuglog.py` | Secret masking, and the local debug log. |
 
 ## Files on disk
@@ -58,6 +60,8 @@ Per project, in `.mobile-harness/` (hidden from git through `.git/info/exclude`)
   history.md            one line per finished task
   usage.jsonl           every agent run: tokens, cost, duration
   approvals/            pending and granted approvals
+  mcp.json              the MCP servers mobile-harness added, per CLI
+  backups/              each CLI config file as it was before an MCP change
   debug/                daily debug log (secrets removed), kept 14 days
   runs/<task>/<role>-N/ working files of each agent call
   tasks/active/<task>/  the open task: task.json, request.md, plan.json, qa.json, ...

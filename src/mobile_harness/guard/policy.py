@@ -15,6 +15,7 @@ from typing import Any
 
 from ..config.schema import DEFAULT_GENERATED, DEFAULT_PROTECTED, DEFAULT_SECRETS
 from ..paths import PROJECT_DIRNAME
+from . import mcp_rules
 from .commands import Segment, parse
 from .globs import matches, normalize
 
@@ -407,6 +408,10 @@ class Policy:
                 return _ask(HARNESS_ASK[action], "command", raw)
         if sub == "skills" and action in ("add", "update", "remove"):
             return _ask("Installing or removing agent skills needs your approval.", "command", raw)
+        if sub == "mcp" and action in ("add", "remove"):
+            return _ask(
+                "Adding or removing the agents' MCP servers needs your approval.", "command", raw
+            )
         if (sub, action) in (("config", "set"), ("rules", "add")):
             return _ask(
                 "Changing the project's settings or rules needs your approval.", "command", raw
@@ -498,10 +503,15 @@ class Policy:
     # ---- MCP tools ---------------------------------------------------------------------
 
     def check_mcp(self, tool_name: str) -> Decision:
-        name = tool_name.lower()
-        risky = (*ASK_WORDS, "send", "delete", "remove", "create_user", "update_user", "push")
-        if any(word in name for word in risky):
+        tool = mcp_rules.parse(tool_name)
+        if self.role in READ_ONLY_ROLES and not tool.read:
+            return _deny(f"The {self.role} role is read-only, and {tool_name} may change things.")
+        if tool.device:
             return _ask(
-                f"The tool {tool_name} changes something outside your machine.", "mcp", tool_name
+                f"{tool_name}: agents use devices and simulators only when you ask.",
+                "mcp",
+                tool_name,
             )
+        if reason := tool.ask_reason:
+            return _ask(f"{tool_name}: {reason}", "mcp", tool_name)
         return ALLOW
