@@ -139,11 +139,17 @@ class RacyEditTests(TempHomeTestCase):
         from mobile_harness.core import snapshot as snap
 
         root = make_repo(self.tmp / "racy")
+        git(root, "config", "core.trustctime", "false")  # like Windows: no ctime to fall back on
         target = root / "Db.kt"
         target.write_text("version = 1\n", encoding="utf-8")
+        stamp = target.stat().st_mtime_ns - 5_000_000_000
+        os.utime(target, ns=(stamp, stamp))
         git(root, "add", "-A")
         git(root, "commit", "-q", "-m", "init")
-        stamp = target.stat().st_mtime_ns
+        # The index was written in the same clock tick as the file's last change. Then git
+        # cannot trust the file's size and time and compares its content, but only if the
+        # snapshot keeps the index's time.
+        os.utime(root / ".git" / "index", ns=(stamp, stamp))
         base = snap.write_tree(root)
         target.write_text("version = 2\n", encoding="utf-8")  # same size
         os.utime(target, ns=(stamp, stamp))  # and the same time, as on a fast machine
