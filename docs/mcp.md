@@ -13,6 +13,10 @@ every agent CLI the project allows:
 | Codex | `.codex/config.toml` | Codex reads it only in projects you trust. mobile-harness writes one marked block and leaves the rest of the file alone. |
 | Antigravity | `.agents/mcp_config.json` | Tools from servers that are not configured run in Ask mode. |
 
+Servers that are not in the catalog, such as your ticket tracker, are
+[connections](connections.md): import them once, then `mobile-harness mcp add <name>`
+writes them for every CLI of a project the same way.
+
 ## What fits your project
 
 `mobile-harness setup project` offers the core servers for your platforms, and adds them

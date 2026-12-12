@@ -133,8 +133,11 @@ class WizardTests(TempHomeTestCase):
         self._env.start()
         self._gh = mock.patch("mobile_harness.accounts.gh_logins", return_value=[])
         self._gh.start()
+        self._found = mock.patch("mobile_harness.mcp.connections.discover", return_value=[])
+        self._found.start()
 
     def tearDown(self) -> None:
+        self._found.stop()
         self._gh.stop()
         self._env.stop()
         super().tearDown()

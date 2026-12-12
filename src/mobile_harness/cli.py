@@ -388,6 +388,13 @@ def cmd_skills(args: argparse.Namespace) -> int:
 def cmd_mcp(args: argparse.Namespace) -> int:
     from . import mcp, skills
 
+    if args.mcp_action == "run":  # started by an agent CLI: only protocol on stdout
+        from .mcp import connections
+
+        if len(args.names or []) != 1:
+            print("mobile-harness: name one connection", file=sys.stderr)
+            return EXIT_FAIL
+        return connections.launch(args.names[0], config.load_global())
     root = find_project_root()
     if root is None:
         print("Run this inside your app's git repository.")
@@ -432,12 +439,16 @@ def cmd_mcp(args: argparse.Namespace) -> int:
         if not names:
             print("Name the servers, or use --recommended. See: mobile-harness mcp list")
             return EXIT_FAIL
-        unknown = [n for n in names if mcp.find(n) is None]
+        own = mcp.user_connections()
+        unknown = [n for n in names if mcp.lookup(n, None) is None]
         if unknown:
-            print(f"Not in the catalog: {', '.join(unknown)}. See: mobile-harness mcp list")
+            print(
+                f"Not in the catalog or your connections: {', '.join(unknown)}. "
+                "See: mobile-harness mcp list"
+            )
             return EXIT_FAIL
         for name in dict.fromkeys(names):
-            server = mcp.find(name)
+            server = mcp.find(name) or (own[name].server() if name in own else None)
             assert server is not None
             problems = mcp.missing_needs(server)
             if problems:
@@ -698,6 +709,273 @@ def cmd_git_credential(args: argparse.Namespace) -> int:
         return EXIT_OK
     sys.stdout.write(f"username={args.login}\npassword={token}\n")
     sys.stdout.flush()
+    return EXIT_OK
+
+
+def _hidden(prompt: str) -> str:
+    import getpass
+
+    return getpass.getpass(prompt).strip()
+
+
+def cmd_connections(args: argparse.Namespace) -> int:
+    """Your own MCP servers: imported from the agent CLIs, secrets in the credential store."""
+    import shlex
+
+    from . import credstore, mcp
+    from .mcp import connections as conns
+
+    global_cfg = config.load_global()
+    have = conns.load(global_cfg)
+    root = find_project_root()
+    action = args.connections_action
+    names = list(dict.fromkeys(args.names or []))
+
+    if action == "list":
+        if not have:
+            print("No connections yet. Bring in the servers you already use:")
+            print("  mobile-harness connections import")
+            return EXIT_OK
+        ours = mcp.managed(root) if root else {}
+        for conn in have.values():
+            print(f"{conn.name}: {conn.shown()}")
+            if conn.secrets:
+                missing = conns.missing_secrets(conn)
+                count = f"{len(conn.secrets) - len(missing)} of {len(conn.secrets)}"
+                gone = f" (missing: {', '.join(missing)})" if missing else ""
+                print(f"    secrets in {credstore.describe()}: {count}{gone}")
+            if root is not None:
+                used = [cli for cli, entries in ours.items() if conn.name in entries]
+                print(f"    {'used here by ' + ', '.join(used) if used else 'not used here'}")
+        print("Add one to a project: mobile-harness mcp add <name>")
+        return EXIT_OK
+
+    if action == "check":
+        from .guard import mcp_rules
+        from .mcp import client
+
+        chosen = [have[n] for n in names if n in have] if names else list(have.values())
+        unknown = [n for n in names if n not in have]
+        if unknown:
+            print(f"No connection named {', '.join(unknown)}.")
+            return EXIT_FAIL
+        failed = False
+        for conn in chosen:
+            missing = conns.missing_secrets(conn)
+            if missing:
+                failed = True
+                print(f"✗ {conn.name}: missing secrets: {', '.join(missing)}")
+                print(f"    fix: mobile-harness connections secret {missing[0]}")
+                continue
+            if conn.needs_launcher:
+                argv = [sys.executable, "-m", "mobile_harness", "mcp", "run", conn.name]
+                env = None
+            elif conn.transport == "stdio":
+                import os
+
+                argv, env = [conn.command, *conn.args], {**os.environ, **dict(conn.env)}
+            else:
+                print(
+                    f"⚠ {conn.name}: signs in through each CLI (Claude Code and Antigravity: "
+                    f"/mcp; Codex: codex mcp login {conn.name})"
+                )
+                continue
+            result = client.probe(argv, env=env)
+            if not result.ok:
+                failed = True
+                print(f"✗ {conn.name}: {result.problem}")
+                continue
+            tools = [mcp_rules.parse(f"mcp__{conn.name}__{t}", [conn.name]) for t in result.tools]
+            reads = sum(1 for t in tools if t.read)
+            print(
+                f"✓ {conn.name}: {result.server or 'the server'} answers with "
+                f"{len(tools)} tools ({reads} only read; the rest ask you first)"
+            )
+        return EXIT_FAIL if failed else EXIT_OK
+
+    if action == "secret":
+        known = {s for conn in have.values() for s in conn.secrets}
+        if len(names) != 1 or names[0] not in known:
+            print("Name one secret: " + (", ".join(sorted(known)) or "no connection uses one"))
+            return EXIT_FAIL
+        if not sys.stdin.isatty():
+            print("Type secrets in your own terminal.")
+            return EXIT_FAIL
+        value = _hidden(f"New value for {names[0]} (hidden): ")
+        if not value:
+            print("Nothing changed.")
+            return EXIT_OK
+        try:
+            credstore.put(names[0], value)
+        except credstore.StoreError as exc:
+            print(f"Not saved: {exc}")
+            return EXIT_FAIL
+        print(f"✓ Saved {names[0]} in {credstore.describe()}.")
+        return EXIT_OK
+
+    if action == "remove":
+        if not names or any(n not in have for n in names):
+            print("Name your connections. See: mobile-harness connections list")
+            return EXIT_FAIL
+        ours = mcp.managed(root) if root else {}
+        used = [n for n in names if any(n in entries for entries in ours.values())]
+        if used:
+            print(
+                f"This project uses {', '.join(used)}. First: mobile-harness mcp remove {used[0]}"
+            )
+            return EXIT_FAIL
+        updated = deep_merge(global_cfg, {})
+        for name in names:
+            updated["connections"].pop(name, None)
+            gone = conns.forget_secrets(have[name])
+            print(f"✓ Removed {name}" + (f" and {len(gone)} secret(s)" if gone else ""))
+        config.save_global(updated)
+        print("Other projects that use them show it in `mobile-harness doctor`.")
+        return EXIT_OK
+
+    if action == "add":
+        if len(names) != 1:
+            print(
+                "Name the connection: mobile-harness connections add <name> --url ... | --run ..."
+            )
+            return EXIT_FAIL
+        name = names[0]
+        if name in have or mcp.find(name) is not None:
+            print(f"{name} is taken (a connection or a catalog server).")
+            return EXIT_FAIL
+        if bool(args.url) == bool(args.run):
+            print(
+                "Give either --url (a remote server; '-' to type it hidden) or --run '<command>'."
+            )
+            return EXIT_FAIL
+        interactive = sys.stdin.isatty()
+        asked = [h for h in args.header or [] if ":" not in h] + list(args.secret_env or [])
+        if (args.url == "-" or asked) and not interactive:
+            print("Type secrets in your own terminal.")
+            return EXIT_FAIL
+        forced: set[str] = set()
+        headers: dict[str, str] = {}
+        for item in args.header or []:
+            key, sep, value = item.partition(":")
+            if not sep:
+                value, forced = (
+                    _hidden(f"{key.strip()} header value (hidden): "),
+                    forced | {f"header/{key.strip()}"},
+                )
+            headers[key.strip()] = value.strip()
+        env: dict[str, str] = {}
+        for item in args.env or []:
+            key, sep, value = item.partition("=")
+            if not sep:
+                print(f"--env needs KEY=value: {item}")
+                return EXIT_FAIL
+            env[key] = value
+        for key in args.secret_env or []:
+            env[key] = _hidden(f"{key} (hidden): ")
+            forced.add(f"env/{key}")
+        if args.url:
+            url = _hidden("Server URL (hidden): ") if args.url == "-" else args.url
+            if args.url == "-":
+                forced.add("url")
+            conn = conns.Connection(
+                name, "http", url=url, headers=tuple(headers.items()), about=args.about or ""
+            )
+        else:
+            parts = shlex.split(args.run)
+            conn = conns.Connection(
+                name,
+                "stdio",
+                command=parts[0],
+                args=tuple(parts[1:]),
+                env=tuple(env.items()),
+                about=args.about or "",
+            )
+        problems = conns.problems({"connections": {name: conn.to_cfg()}})
+        if problems:
+            print("Not saved:\n- " + "\n- ".join(problems))
+            return EXIT_FAIL
+        values = dict(conn.fields())
+        secrets = {**conns.secret_fields(conn), **{f: values[f] for f in forced if values.get(f)}}
+        found = conns.Found(conn, ["you"], secrets)
+        if secrets and not credstore.backend():
+            print("This computer has no credential store mobile-harness can use for secrets.")
+            return EXIT_FAIL
+        try:
+            saved = conns.save_secrets(found)
+        except credstore.StoreError as exc:
+            print(f"Not saved: {exc}")
+            return EXIT_FAIL
+        updated = deep_merge(global_cfg, {})
+        updated.setdefault("connections", {})[name] = saved.to_cfg()
+        config.save_global(updated)
+        print(f"✓ Added {name}: {saved.shown()}")
+        if secrets:
+            print(f"    {len(secrets)} secret(s) in {credstore.describe()}: {', '.join(secrets)}")
+            if "url" in secrets and args.url != "-":
+                print("    Tip: --url - lets you type a secret URL without your shell history.")
+        print(f"Check it: mobile-harness connections check {name}")
+        return EXIT_OK
+
+    # import
+    found = conns.discover(root=root, have=have)
+    if names:
+        missing_names = [n for n in names if n not in {f.conn.name for f in found}]
+        if missing_names:
+            print(f"Not found in your agent CLIs: {', '.join(missing_names)}")
+            return EXIT_FAIL
+        found = [f for f in found if f.conn.name in names]
+    if not found:
+        print("No MCP servers found in your Claude Code, Codex or Antigravity settings.")
+        return EXIT_OK
+    for item in found:
+        print(f"{item.conn.name} (from {', '.join(item.where)})")
+        if item.problem:
+            print(f"    not imported: {item.problem}")
+            continue
+        print(f"    {item.shown()}")
+        for note in item.notes:
+            print(f"    note: {note}")
+        if item.secrets:
+            store = credstore.describe() if credstore.backend() else "a credential store"
+            print(f"    secrets to keep in {store}: {', '.join(item.secrets)}")
+    ready = [f for f in found if not f.problem]
+    if ready and not credstore.backend() and any(f.secrets for f in ready):
+        left = [f.conn.name for f in ready if f.secrets]
+        print(f"This computer has no credential store, so these stay out: {', '.join(left)}")
+        print("On Linux, install secret-tool (libsecret-tools) and run the import again.")
+        ready = [f for f in ready if not f.secrets]
+    if not ready:
+        return EXIT_OK
+    if not args.yes:
+        if not sys.stdin.isatty():
+            print("\nNothing changed. Add --yes to import them.")
+            return EXIT_FAIL
+        ready = [
+            f
+            for f in ready
+            if input(f"Import {f.conn.name}? [Y/n] ").strip().lower() in ("", "y", "yes")
+        ]
+    updated = deep_merge(global_cfg, {})
+    imported = []
+    for item in ready:
+        try:
+            conn = conns.save_secrets(item)
+        except credstore.StoreError as exc:
+            print(f"✗ {item.conn.name}: {exc}")
+            continue
+        updated.setdefault("connections", {})[conn.name] = conn.to_cfg()
+        imported.append(item)
+    if not imported:
+        return EXIT_FAIL
+    config.save_global(updated)
+    print(f"✓ Imported: {', '.join(f.conn.name for f in imported)}")
+    plain = sorted({w.split(" ")[0] for f in imported if f.secrets for w in f.where})
+    if plain:
+        print(
+            f"Note: {', '.join(plain)} still keep their own copy with the secret in plain text. "
+            "You can remove it there once your projects use the connection."
+        )
+    print("Add one to a project: mobile-harness mcp add <name>")
     return EXIT_OK
 
 
@@ -1035,7 +1313,10 @@ def build_parser() -> argparse.ArgumentParser:
         "mcp", help="MCP servers for the agent CLIs: one definition, written for each CLI"
     )
     mcp_cmd.add_argument(
-        "mcp_action", nargs="?", choices=["list", "add", "remove", "check"], default="list"
+        "mcp_action",
+        nargs="?",
+        choices=["list", "add", "remove", "check", "run"],
+        default="list",
     )
     mcp_cmd.add_argument("names", nargs="*", help="server names, as `mcp list` shows them")
     mcp_cmd.add_argument(
@@ -1065,6 +1346,27 @@ def build_parser() -> argparse.ArgumentParser:
     credential.add_argument("--login", required=True)
     credential.add_argument("operation", nargs="?", default="get")
     credential.set_defaults(func=cmd_git_credential)
+    conn_cmd = sub.add_parser(
+        "connections",
+        help="your own MCP servers: imported from the agent CLIs, secrets in your keychain",
+    )
+    conn_cmd.add_argument(
+        "connections_action",
+        nargs="?",
+        choices=["list", "import", "add", "remove", "secret", "check"],
+        default="list",
+    )
+    conn_cmd.add_argument("names", nargs="*", help="connection names (secret: the secret name)")
+    conn_cmd.add_argument("--url", help="add: a remote server's URL, or '-' to type it hidden")
+    conn_cmd.add_argument("--run", help="add: the command that starts a local server")
+    conn_cmd.add_argument(
+        "--header", action="append", help="add: 'Name: value', or Name to type it hidden"
+    )
+    conn_cmd.add_argument("--env", action="append", help="add: KEY=value for a local server")
+    conn_cmd.add_argument("--secret-env", action="append", help="add: KEY, typed hidden")
+    conn_cmd.add_argument("--about", help="add: one line on what it is for")
+    conn_cmd.add_argument("--yes", action="store_true", help="import: do not ask for each")
+    conn_cmd.set_defaults(func=cmd_connections)
     check = sub.add_parser("check", help="run the zero-token checks on the current changes")
     check.add_argument("--detectors-only", action="store_true", help="skip the build")
     check.add_argument("--json", action="store_true")

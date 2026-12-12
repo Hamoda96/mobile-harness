@@ -19,9 +19,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .. import config
 from ..config import toml_io
 from ..core import snapshot
 from ..paths import ProjectPaths
+from . import connections
 from .catalog import BY_NAME, SERVERS, Server, find, for_platforms
 
 __all__ = [
@@ -36,6 +38,7 @@ __all__ = [
     "doctor_lines",
     "find",
     "for_platforms",
+    "lookup",
     "managed",
     "plan",
     "preview",
@@ -78,6 +81,20 @@ class Change:
             f"b/{self.rel}" if self.new else "/dev/null",
         )
         return "".join(lines)
+
+
+def user_connections(cfg: dict[str, Any] | None = None) -> dict[str, connections.Connection]:
+    """Your connections (your own servers), from the global config."""
+    return connections.load(config.load_global() if cfg is None else cfg)
+
+
+def lookup(name: str, cfg: dict[str, Any] | None = None) -> Server | None:
+    """A catalog server, or one of your connections."""
+    found = find(name)
+    if found is not None:
+        return found
+    conn = user_connections(cfg).get(name)
+    return conn.server() if conn is not None else None
 
 
 # ---- what we added -------------------------------------------------------------------------
@@ -397,6 +414,13 @@ def describe(root: Path, platforms: list[str], providers: list[str]) -> list[str
             lines.append(f"    {', '.join(state) if state else 'not added'}")
     if not lines:
         lines.append("No MCP servers in the catalog fit this project's platforms yet.")
+    own = user_connections()
+    if own:
+        lines.append("Your connections (mobile-harness connections):")
+        for conn in own.values():
+            added = [c for c in present if conn.name in ours.get(c, {})]
+            lines.append(f"  {conn.name}: {conn.shown()}")
+            lines.append(f"    {'added for ' + ', '.join(added) if added else 'not added'}")
     lines.append("")
     lines.append(f"Agent CLIs for this project: {', '.join(providers)}")
     return lines
@@ -420,6 +444,38 @@ def codex_trusted(root: Path, home: Path | None = None) -> bool | None:
         if isinstance(entry, dict) and "trust_level" in entry:
             return entry["trust_level"] == "trusted"
     return None
+
+
+def connection_lines(name: str) -> list[tuple[bool | None, str, str]]:
+    """Problems of one of your connections that this project uses."""
+    conn = user_connections().get(name)
+    if conn is None:
+        return [
+            (
+                False,
+                f"{name} is not one of your connections any more",
+                f"mobile-harness mcp remove {name}",
+            )
+        ]
+    lines: list[tuple[bool | None, str, str]] = []
+    for secret in connections.missing_secrets(conn):
+        lines.append(
+            (
+                False,
+                f"{name}: the secret {secret} is missing",
+                f"mobile-harness connections secret {secret}",
+            )
+        )
+    if conn.needs_launcher and shutil.which(connections.LAUNCHER) is None:
+        lines.append(
+            (
+                False,
+                f"{name}: the agent CLIs start it with `mobile-harness mcp run`, but "
+                "mobile-harness is not on PATH",
+                "Install it with pipx so `mobile-harness` is on PATH",
+            )
+        )
+    return lines
 
 
 def missing_needs(server: Server) -> list[str]:
@@ -458,6 +514,8 @@ def doctor_lines(
         problems = missing_needs(server) if server else []
         if problems:
             lines.append((None, f"{name}: {'; '.join(problems)}", ""))
+        if server is None:
+            lines += connection_lines(name)
     if names:
         clis = [c for c in providers if ours.get(c)]
         lines.append((True, f"added for {', '.join(clis)}: {', '.join(names)}", ""))

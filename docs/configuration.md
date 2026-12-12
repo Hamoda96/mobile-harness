@@ -72,6 +72,10 @@ allow_commit = false    # may a finished task be committed when you ask?
 allow_push = false      # may it be pushed when you ask?
 account = ""            # set per project: the GitHub account it uses (see accounts.md)
 
+[connections.zoho]      # your own MCP servers (see connections.md)
+transport = "http"      # http (remote) or stdio (local)
+url = "secret:zoho/url" # secret:<name> lives in your credential store; env:<VAR> also works
+
 [accounts.work]         # your GitHub accounts; no tokens, gh keeps them
 login = "me-at-acme"    # the GitHub user
 name = "My Name"        # the name on commits

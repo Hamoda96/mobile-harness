@@ -413,7 +413,7 @@ class CliTests(TempHomeTestCase):
     def test_refusals(self) -> None:
         code, text = self.run_cli("mcp", "add", "some-server", "--yes")
         self.assertEqual(code, 1)
-        self.assertIn("Not in the catalog: some-server", text)
+        self.assertIn("Not in the catalog or your connections: some-server", text)
         code, text = self.run_cli("mcp", "remove", "kotlinlang", "--yes")
         self.assertEqual(code, 1)
         self.assertIn("Not added by mobile-harness: kotlinlang", text)
