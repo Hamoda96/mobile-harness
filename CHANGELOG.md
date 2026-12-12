@@ -74,6 +74,16 @@ and the project uses [Semantic Versioning](https://semver.org/).
   the Implementer with the reason and the crashed thread.
 - iOS crash capture (opt-in): the app's simulator crash reports while you test a finished
   change are shown in the report, with the reason and the first line of your own code.
+- Kotlin Multiplatform: each shared module's targets are read from its build file, or
+  from its source set folders when a convention plugin declares them (including the
+  Android-KMP library plugin). A change is compiled and tested on the targets its source
+  sets reach; modules that use it are compiled for the same platforms. Apple targets build
+  on a Mac; elsewhere the review pack and QA are told which were not compiled. A guessed
+  task name Gradle does not know is skipped with a note.
+- KMP detector: a new `expect` without an `actual` for every target it reaches is critical.
+- When shared Kotlin code that reaches Apple targets changes and the Xcode app builds the
+  shared framework, the iOS checks build the app too.
+- Doctor lists the shared modules and their targets, and says what needs a Mac.
 
 ### Changed
 - SwiftUI's `Text("...")` is no longer reported as hardcoded text: it is localized by
@@ -83,6 +93,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Setup asks about Android Lint only in Android projects (and names SwiftLint when an iOS
   project has a SwiftLint config). The smoke launch and crash capture questions cover the
   iOS simulator too.
+- A KMP module whose targets are unknown is compiled with `compileCommonMainKotlinMetadata`.
+- The Gradle checks and their doctor lines also run in KMP projects without an Android app.
 
 ### Fixed
 - The agy guard is installed where Antigravity reads global hooks
@@ -95,3 +107,5 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - The same-vendor review warning looks at the providers a project allows.
 - Doctor no longer suggests a `doctor --guard-test` option that does not exist.
 - Source scans skip `node_modules`, build folders and other dependency folders.
+- An Xcode project file that parses but is not a dictionary no longer stops a task with an
+  unexpected error; it is reported as unreadable.

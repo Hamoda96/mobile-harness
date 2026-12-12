@@ -10,7 +10,9 @@ from pathlib import Path
 from . import architecture, coexist, config
 from .core import snapshot
 from .paths import ProjectPaths, find_project_root
+from .platforms import kmp
 from .platforms.android import doctor as android_doctor
+from .platforms.android import project as android_project
 from .platforms.detect import detect
 from .platforms.ios import doctor as ios_doctor
 from .providers import REGISTRY
@@ -168,9 +170,11 @@ def project_checks(start: Path | None = None) -> list[Line]:
             ", ".join(detection.platforms) or "none detected",
         )
     )
-    if "android" in detection.platforms:
+    if {"android", "kmp"} & set(detection.platforms):
         for check in android_doctor.run(root):
             lines.append(Line(check.ok, check.name, check.detail, check.fix))
+    if "kmp" in detection.platforms:
+        lines += kmp_checks(root)
     cfg = config.effective(config.load_global(), config.load_project(paths))
     if "ios" in detection.platforms:
         for check in ios_doctor.run(root, cfg):
@@ -184,6 +188,40 @@ def project_checks(start: Path | None = None) -> list[Line]:
     if "android" in detection.platforms:
         lines += device_checks(root, cfg)
     lines += coexistence_checks(root, cfg)
+    return lines
+
+
+def kmp_checks(root: Path, host: kmp.Host | None = None) -> list[Line]:
+    """The shared modules, their targets, and what this computer cannot build."""
+    project = android_project.load(root)
+    modules = [] if project is None else [m for m in project.modules.values() if m.kmp_targets]
+    if not modules:
+        return [Line(None, "Kotlin Multiplatform", "no shared module with targets was found")]
+    host = host or kmp.Host.here()
+    shown = "; ".join(
+        f"{m.path} ({', '.join(t.name for t in m.kmp_targets)})"
+        for m in sorted(modules, key=lambda m: m.path)
+    )
+    lines = [Line(True, "Kotlin Multiplatform", shown)]
+    apple = any(t.family == "apple" for m in modules for t in m.kmp_targets)
+    if apple and not host.mac:
+        lines.append(
+            Line(
+                None,
+                "Kotlin Multiplatform",
+                "Apple targets compile only on a Mac: here the checks compile the other "
+                "targets, and the report says which were not compiled",
+            )
+        )
+    if apple and kmp.xcode_uses_kotlin(root):
+        lines.append(
+            Line(
+                True,
+                "Kotlin Multiplatform",
+                "the Xcode app builds the shared framework, so a change that reaches Apple "
+                "targets builds the app too",
+            )
+        )
     return lines
 
 

@@ -19,6 +19,7 @@ from mobile_harness.core.ledger import Usage
 from mobile_harness.core.locks import pid_alive
 from mobile_harness.core.tasks import Size, State, TaskError, TaskType
 from mobile_harness.paths import ProjectPaths
+from mobile_harness.platforms import kmp
 from mobile_harness.platforms.android import checks as android_checks
 from mobile_harness.platforms.android import device as android_device
 from mobile_harness.platforms.android import gates as android_gates
@@ -976,3 +977,69 @@ class IosDeviceFlowTests(FlowTestCase):
         flow._add_smoke(skipped, [], SmokeResult("SKIPPED", "No device."))
         flow._add_smoke(skipped, [], SmokeResult("PASS", "Opened."))
         self.assertEqual(skipped["smoke"]["status"], "PASS")
+
+
+class KmpFlowTests(FlowTestCase):
+    """Shared Kotlin code inside a task: expect/actual, and the iOS app builds again."""
+
+    project_cfg: dict[str, Any] = {"project": {"platforms": ["android", "ios", "kmp"]}}
+
+    def setUp(self) -> None:
+        super().setUp()
+        from .ios_fixtures import CLASSIC, classic_shop
+        from .test_kmp import kmp_repo
+
+        kmp_repo(self.root)
+        app = classic_shop(self.root / "iosApp")
+        script = "/* Run Script: ./gradlew :shared:embedAndSignAppleFrameworkForXcode */"
+        (app / "Shop.xcodeproj/project.pbxproj").write_text(
+            CLASSIC.replace("// !$*UTF8*$!", f"// !$*UTF8*$!\n{script}", 1), encoding="utf-8"
+        )
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "kmp")
+
+        def passed(root: Path, plan: Any, **_: Any) -> CheckResult:
+            return CheckResult("PASS", plan, [], 0.1)
+
+        def ios_passed(root: Path, changed: list[str], cfg: dict, **_: Any) -> CheckResult:
+            return CheckResult("PASS", ios_checks.IosPlan("Shop", "", build=True), [], 0.1)
+
+        for target, name, kwargs in (
+            (android_checks, "run_checks", {"side_effect": passed}),
+            (ios_checks, "check", {"side_effect": ios_passed}),
+            (kmp.Host, "here", {"return_value": kmp.Host(mac=False, arm=False)}),
+        ):
+            patcher = mock.patch.object(target, name, **kwargs)
+            setattr(self, name, patcher.start())
+            self.addCleanup(patcher.stop)
+
+    def test_a_missing_actual_goes_back_and_the_ios_app_builds(self) -> None:
+        self.start()
+        common = "shared/src/commonMain/kotlin/Platform.kt"
+        android = "shared/src/androidMain/kotlin/Platform.android.kt"
+        self.team.implementer.append(
+            edit(
+                (common, "expect fun platformName(): String\n"),
+                (android, 'actual fun platformName(): String = "Android"\n'),
+            )
+        )
+        self.team.implementer.append(
+            edit(
+                ("shared/src/iosMain/kotlin/Name.ios.kt", 'actual fun platformName() = "iOS"\n'),
+                ("shared/src/desktopMain/kotlin/Name.kt", 'actual fun platformName() = "JVM"\n'),
+            )
+        )
+        result = flow.run_pipeline(self.harness())
+        self.assertTrue(result.ok, result.message)
+        fix = self.team.prompts["implementer"][1]
+        self.assertIn(
+            "[kmp] shared/src/commonMain/kotlin/Platform.kt:1: `expect` platformName has no "
+            "`actual` for: iosX64, iosArm64, iosSimulatorArm64, desktop.",
+            fix,
+        )
+        self.assertTrue(self.check.call_args.kwargs["shared"], "the Xcode app builds again")
+        task = self.harness().store.require_active()
+        checks = task.latest_receipt("checks")
+        assert checks is not None
+        self.assertEqual(checks["builds"], {"Gradle": "PASS", "iOS": "PASS"})
+        self.assertTrue(checks["not_built"][0].startswith("Apple targets were not compiled"))

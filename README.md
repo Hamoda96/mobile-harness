@@ -14,9 +14,10 @@
   <img alt="No telemetry" src="https://img.shields.io/badge/telemetry-none-brightgreen.svg">
 </p>
 
-> **Status: pre-release, built in the open.** v0.1 (the core and Android) is complete and is
-> being tried on a real app before its first release. iOS, KMP, Flutter and React Native
-> follow (see the [roadmap](#roadmap)). Watch the repository to hear when v0.1 ships.
+> **Status: pre-release, built in the open.** v0.1 (the core and Android) is complete, and
+> iOS and Kotlin Multiplatform (v0.2) are being built. Flutter and React Native follow (see
+> the [roadmap](#roadmap)). It will be tried on a real app before its first release. Watch
+> the repository to hear when it ships.
 
 ---
 
@@ -81,7 +82,7 @@ flowchart LR
 |---|---|---|---|
 | Android | ✅ | ✅ Gradle compile, lint, code style and impacted unit tests, screenshot tests, Android detectors, opt-in smoke launch and crash capture | **v0.1** |
 | iOS | ✅ | ✅ xcodebuild build and impacted test targets on a simulator, SwiftLint, iOS detectors, opt-in smoke launch and crash capture on the simulator (needs a Mac) | **v0.2** |
-| Kotlin Multiplatform | ✅ | Android + iOS targets | v0.2 |
+| Kotlin Multiplatform | ✅ | ✅ Gradle checks on the targets each change reaches, `expect`/`actual` check, the Xcode app builds when shared code changes (Apple targets need a Mac) | **v0.2** |
 | Flutter | ✅ | `flutter analyze`, related tests, goldens | v0.3 |
 | React Native / Expo | ✅ | `tsc`, ESLint, `jest --findRelatedTests` | v0.3 |
 
@@ -157,6 +158,7 @@ tester = "user"            # user | agent | both | checks_only
   android-agent-harness kit.
 - [Android](docs/platforms/android.md): detection, impacted-module checks, code style, screenshot tests, smoke launch, crash capture, Android detectors and doctor.
 - [iOS](docs/platforms/ios.md): the Xcode project, impacted test targets, SwiftLint, the project file rules, smoke launch, crash capture, iOS detectors and doctor.
+- [Kotlin Multiplatform](docs/platforms/kmp.md): targets and source sets, the checks per target, what needs a Mac, the Xcode app, `expect` and `actual`, and doctor.
 
 ## Roadmap
 

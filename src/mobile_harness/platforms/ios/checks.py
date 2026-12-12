@@ -119,7 +119,10 @@ def plan_checks(
     *,
     tests: bool = True,
     lint: bool = True,
+    shared: bool = False,
 ) -> IosPlan:
+    """What to build and test for a change. `shared`: Kotlin Multiplatform code that the
+    app builds into its framework changed, so the app must build again."""
     scheme = project.scheme(scheme_name)
     apps = [t.name for t in project.apps()]
     root_package = next((p.name for p in project.packages if not p.dir), "")
@@ -137,6 +140,10 @@ def plan_checks(
         if path.rsplit("/", 1)[-1] in SETUP_NAMES or path.endswith(SETUP_SUFFIXES):
             setup = True
         plan.build = plan.build or bool(found) or _relevant(path)
+    app = scheme.launch if scheme is not None and scheme.launch else (apps[0] if apps else "")
+    if shared and app:
+        plan.build = True
+        plan.why.setdefault(app, "shared Kotlin code changed")
     if setup:
         owners |= set(project.targets)
         plan.why.update({t: "project setup changed" for t in project.targets if t not in plan.why})
@@ -432,15 +439,17 @@ def check(
     *,
     timeout_s: float,
     wait_for_lock_s: float = 30 * 60,
+    shared: bool = False,
 ) -> CheckResult | None:
-    """All iOS gates for a change, or None if this repository has no iOS project."""
+    """All iOS gates for a change, or None if this repository has no iOS project.
+    `shared`: the change reaches Kotlin Multiplatform code the app builds."""
     project = load(root)
     if project is None:
         return None
     done = cfg.get("checks", {}).get("definition_of_done", [])
     ios_cfg = cfg.get("ios", {})
     if not simulator.on_mac():
-        plan = plan_checks(project, changed, str(ios_cfg.get("scheme") or ""))
+        plan = plan_checks(project, changed, str(ios_cfg.get("scheme") or ""), shared=shared)
         if not plan.tasks:
             return CheckResult("SKIPPED", plan, [], 0.0, unit="steps")
         return CheckResult("SKIPPED", plan, [], 0.0, notes=[OFF_MAC], unit="steps")
@@ -459,6 +468,7 @@ def check(
             str(ios_cfg.get("scheme") or ""),
             tests="impacted_tests" in done,
             lint="lint" in done,
+            shared=shared,
         )
         return run_checks(
             root, plan, timeout_s=timeout_s, simulator_name=str(ios_cfg.get("simulator") or "")

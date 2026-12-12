@@ -132,6 +132,12 @@ class ProjectTests(TempHomeTestCase):
         assert project is not None
         self.assertEqual(project.targets, {})
         self.assertIn("could not be read", project.problems[0])
+        for text in ("embedAndSign\n", "(a, b)\n", "{objects = (1, 2);}\n"):
+            (root / "Shop.xcodeproj/project.pbxproj").write_text(text, encoding="utf-8")
+            project = load(root)
+            assert project is not None
+            self.assertEqual(project.targets, {}, text)
+            self.assertIn("could not be read: it is not an Xcode project", project.problems[0])
 
     def test_generators_and_packages_alone(self) -> None:
         root = write_files(

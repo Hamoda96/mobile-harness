@@ -9,6 +9,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .. import kmp
+
 INCLUDE = re.compile(r"include\s*\(?([^)\n]+)\)?")
 QUOTED = re.compile(r"[\"']([^\"']+)[\"']")
 PROJECT_DIR = re.compile(
@@ -31,6 +33,7 @@ class Module:
     depends_on: set[str] = field(default_factory=set)
     flavors: list[str] = field(default_factory=list)
     namespace: str | None = None
+    kmp_targets: list[kmp.Target] = field(default_factory=list)  # Kotlin Multiplatform only
 
     @property
     def is_android(self) -> bool:
@@ -85,6 +88,21 @@ def _read(path: Path) -> str:
 def _strip_comments(text: str) -> str:
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
     return re.sub(r"(^|\s)//[^\n]*", r"\1", text)
+
+
+def shared_build_text(root: Path) -> str:
+    """The root build file and the convention plugins, which can apply a tool everywhere."""
+    parts = [_strip_comments(_read(root / name)) for name in ("build.gradle.kts", "build.gradle")]
+    for folder in ("build-logic", "buildSrc"):
+        base = root / folder
+        if base.is_dir():
+            for path in sorted(base.rglob("*")):
+                inside = path.relative_to(base).parts[:-1]
+                if path.suffix in (".kt", ".kts", ".gradle") and not {"build", ".gradle"} & set(
+                    inside
+                ):
+                    parts.append(_strip_comments(_read(path)))
+    return "\n".join(parts)
 
 
 def _plugins(text: str) -> set[str]:
@@ -160,6 +178,7 @@ def load(root: Path) -> AndroidProject | None:
     custom_dirs = {path: root / folder for path, folder in PROJECT_DIR.findall(text)}
     modules: dict[str, Module] = {}
     accessor_names: dict[str, str] = {}
+    build_texts: dict[str, str] = {}
     for path in paths:
         folder = custom_dirs.get(path, root / path.strip(":").replace(":", "/"))
         build = next(
@@ -167,6 +186,7 @@ def load(root: Path) -> AndroidProject | None:
             None,
         )
         build_text = _strip_comments(_read(build)) if build else ""
+        build_texts[path] = build_text
         module = Module(path, folder, build, _plugins(build_text), flavors=_flavors(build_text))
         module.depends_on = set(PROJECT_DEP.findall(build_text))
         for accessor in ACCESSOR_DEP.findall(build_text):
@@ -179,12 +199,34 @@ def load(root: Path) -> AndroidProject | None:
         module.depends_on = {accessor_names.get(dep, dep) for dep in module.depends_on} & set(
             modules
         )
+    _kmp_targets(root, modules, build_texts)
     uses: set[str] = set()
     for module in modules.values():
         uses |= module.plugins & {"compose", "hilt", "ksp", "kapt", "room", "koin", "kmp"}
     catalog = _read(root / "gradle" / "libs.versions.toml")
     uses |= {name for name in ("compose", "hilt", "room", "koin") if name in catalog.lower()}
     return AndroidProject(root, modules, settings, uses)
+
+
+def _kmp_targets(root: Path, modules: dict[str, Module], texts: dict[str, str]) -> None:
+    """Each Kotlin Multiplatform module's targets: from its build file, else (a convention
+    plugin applies them) from its source set folders."""
+    shared: str | None = None
+    for module in modules.values():
+        if "kmp" not in module.plugins and (module.dir / "src" / "commonMain").is_dir():
+            module.plugins |= {"kmp", "kotlin"}  # applied by a convention plugin
+        if "kmp" not in module.plugins:
+            continue
+        text = texts.get(module.path, "")
+        library = kmp.is_android_library(text)
+        module.kmp_targets = kmp.targets(text, library)
+        if not [t for t in module.kmp_targets if t.family != "android"]:
+            if shared is None:
+                shared = shared_build_text(root)
+            library = library or kmp.is_android_library(shared)
+            found = kmp.targets_from_folders(module.dir, library)
+            known = {t.name for t in module.kmp_targets}
+            module.kmp_targets += [t for t in found if t.name not in known]
 
 
 def variant_task_name(variant: str) -> str:

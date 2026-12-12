@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .project import AndroidProject, Module, _read, _strip_comments
+from .project import AndroidProject, Module, _read, _strip_comments, shared_build_text
 
 
 @dataclass(frozen=True)
@@ -79,21 +79,6 @@ def _applies(tool: Tool, text: str) -> bool:
     return False
 
 
-def _shared_build_text(root: Path) -> str:
-    """The root build file and the convention plugins, which can apply a tool everywhere."""
-    parts = [_strip_comments(_read(root / name)) for name in ("build.gradle.kts", "build.gradle")]
-    for folder in ("build-logic", "buildSrc"):
-        base = root / folder
-        if base.is_dir():
-            for path in sorted(base.rglob("*")):
-                inside = path.relative_to(base).parts[:-1]
-                if path.suffix in (".kt", ".kts", ".gradle") and not {"build", ".gradle"} & set(
-                    inside
-                ):
-                    parts.append(_strip_comments(_read(path)))
-    return "\n".join(parts)
-
-
 @dataclass
 class Found:
     style: dict[str, list[str]]  # tool -> module paths ([] means: applied to every module)
@@ -104,7 +89,7 @@ class Found:
 
 
 def find(project: AndroidProject) -> Found:
-    shared = _shared_build_text(project.root)
+    shared = shared_build_text(project.root)
     texts = {
         path: _strip_comments(_read(module.build_file)) if module.build_file else ""
         for path, module in project.modules.items()

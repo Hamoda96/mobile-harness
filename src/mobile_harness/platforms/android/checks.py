@@ -12,6 +12,7 @@ from ... import proc
 from ...core.locks import file_lock
 from ...detectors.base import DiffContext, Finding, Severity
 from ...paths import global_state_dir
+from .. import kmp
 from ..results import CheckResult, Problem
 from .project import AndroidProject, Module, variant_task_name
 
@@ -38,7 +39,8 @@ STYLE_ERROR = re.compile(
 )
 SPOTLESS_HEADER = re.compile(r"had format violations", re.I)
 MISSING_TASK = re.compile(
-    r"Task '(?P<task>[\w:.-]+)' not found|Cannot locate tasks that match '(?P<match>[\w:.-]+)'"
+    r"Task '(?P<task>[\w:.-]+)' not found(?: in project '(?P<project>:[\w:.-]*)')?|"
+    r"Cannot locate tasks that match '(?P<match>[\w:.-]+)'"
 )
 ENVIRONMENT = re.compile(
     r"SDK location not found|Unsupported class file major version|requires Java \d+|"
@@ -56,6 +58,8 @@ class CheckPlan:
     style: list[str] = field(default_factory=list)  # ktlint, detekt, Spotless...
     why: dict[str, str] = field(default_factory=dict)
     changed_files: list[str] = field(default_factory=list)
+    guessed: list[str] = field(default_factory=list)  # KMP task names Gradle may not know
+    not_built: list[str] = field(default_factory=list)  # report lines: targets not built here
 
     @property
     def tasks(self) -> list[str]:
@@ -77,7 +81,7 @@ def _module_variant(module: Module, variant: str) -> str:
 
 def _compile_task(module: Module, variant: str) -> str | None:
     if "kmp" in module.plugins:
-        return f"{module.path}:compileKotlinMetadata"
+        return f"{module.path}:compileCommonMainKotlinMetadata"  # targets unknown
     if module.is_android:
         kind = "Kotlin" if module.has_kotlin else "JavaWithJavac"
         return f"{module.path}:compile{_module_variant(module, variant)}{kind}"
@@ -122,20 +126,114 @@ def plan_checks(
         plan.why.update({m: "changed" for m in changed})
     dependents = project.dependents(changed)
     plan.why.update({m: "depends on a changed module" for m in dependents if m not in plan.why})
+    host = kmp.Host.here()
+    source_sets = kmp_source_sets(project, changed_files)
+    families: set[str] = set()
+    not_built: dict[str, list[kmp.Target]] = {}
+    for path in sorted(changed, key=lambda m: m not in source_sets):  # KMP changes first
+        module = project.modules[path]
+        if not module.kmp_targets:
+            continue
+        sets = source_sets.get(path) if not build_logic else None
+        found = kmp.plan_module(
+            path,
+            module.kmp_targets,
+            sets or {"commonMain"},
+            _module_variant(module, variant),
+            host,
+            tests=tests,
+        )
+        families |= found.families
+        _add_kmp(plan, found, not_built, path)
+    plain = {p for p in changed if not project.modules[p].kmp_targets}
+    plain_dependents = project.dependents(plain) if plain else set()
+    jvm_reached = not families or bool(families & {"android", "jvm"})
     for path in sorted(changed | dependents):
         module = project.modules[path]
+        apple_only = path not in changed and path not in plain_dependents and not jvm_reached
+        if apple_only and not module.kmp_targets:
+            continue  # only Apple or web code of a shared module changed
+        if module.kmp_targets:
+            if path in changed:
+                continue
+            found = kmp.plan_module(
+                path,
+                module.kmp_targets,
+                None,
+                _module_variant(module, variant),
+                host,
+                families=None if path in plain_dependents else (families or None),
+            )
+            _add_kmp(plan, found, not_built, path)
+            continue
         if task := _compile_task(module, variant):
             plan.compile.append(task)
         if path in changed and tests and (task := _test_task(module, variant)):
             plan.test.append(task)
         if path in changed and lint and module.is_android:
             plan.lint.append(f"{path}:lint{_module_variant(module, variant)}")
+    for path in sorted(changed):
+        module = project.modules[path]
+        legacy = any(t.kind == "androidTarget" for t in module.kmp_targets)
+        if lint and legacy and module.is_android:
+            plan.lint.append(f"{path}:lint{_module_variant(module, variant)}")
+    plan.not_built = kmp.not_built_note(not_built)
     if style:
         from . import gates
 
         code_changed = any(path.endswith(gates.CODE_SUFFIXES) for path in changed_files)
         plan.style = gates.style_tasks(gates.find(project), changed, code_changed)
     return plan
+
+
+def _add_kmp(
+    plan: CheckPlan, found: kmp.ModulePlan, not_built: dict[str, list[kmp.Target]], path: str
+) -> None:
+    plan.compile += [t for t in found.compile if t not in plan.compile]
+    plan.test += [t for t in found.test if t not in plan.test]
+    plan.guessed += [t for t in (*found.compile, *found.test) if t not in plan.guessed]
+    if found.not_built:
+        not_built[path] = found.not_built
+
+
+def _module_folder(project: AndroidProject, module: Module) -> str:
+    try:
+        relative = module.dir.resolve().relative_to(project.root.resolve()).as_posix()
+    except ValueError:
+        return module.dir.as_posix()
+    return "" if relative == "." else relative
+
+
+def kmp_source_sets(project: AndroidProject, changed_files: list[str]) -> dict[str, set[str]]:
+    """The changed source sets of each KMP module. A file outside `src/` (the build file)
+    counts as commonMain: every target."""
+    found: dict[str, set[str]] = {}
+    for path in changed_files:
+        module = project.module_for(path)
+        if module is None or not module.kmp_targets:
+            continue
+        name = kmp.source_set_of(_module_folder(project, module), path) or "commonMain"
+        found.setdefault(module.path, set()).add(name)
+    return found
+
+
+def kmp_modules(project: AndroidProject) -> dict[str, tuple[Path, list[kmp.Target]]]:
+    """Each KMP module's folder (relative), absolute folder and targets, for detectors."""
+    return {
+        _module_folder(project, module): (module.dir, module.kmp_targets)
+        for module in project.modules.values()
+        if module.kmp_targets
+    }
+
+
+def changes_reach_apple(project: AndroidProject, changed_files: list[str]) -> bool:
+    """Whether a change in shared Kotlin code reaches an Apple target (so the Xcode app,
+    which builds the shared framework, must build again)."""
+    for path, sets in kmp_source_sets(project, changed_files).items():
+        targets = project.modules[path].kmp_targets
+        if any(t.family == "apple" for name in sets for t in kmp.reaches(name, targets)):
+            return True
+    return False
 
 
 def parse_output(text: str, root: Path) -> list[Problem]:
@@ -202,6 +300,22 @@ def failed_tasks(output: str) -> list[str]:
     return [m["task"] for line in output.splitlines() if (m := TASK_FAILED.match(line.strip()))]
 
 
+def _missing_name(match: re.Match[str]) -> str:
+    if match["match"]:
+        return match["match"]
+    if match["project"] and ":" not in match["task"]:
+        return f"{match['project'].rstrip(':')}:{match['task']}"
+    return match["task"]
+
+
+def _named(task: str, missing: set[str]) -> bool:
+    """Whether Gradle's "Task 'x' not found" names this task: its full path, or only its
+    name when Gradle did not say which project."""
+    if task in missing:
+        return True
+    return task.rsplit(":", 1)[-1] in {m for m in missing if ":" not in m}
+
+
 def _is_style_task(task: str) -> bool:
     return task.rsplit(":", 1)[-1].startswith(("ktlint", "detekt", "spotless", "lintKotlin"))
 
@@ -227,24 +341,36 @@ def run_checks(
 ) -> CheckResult:
     if not plan.tasks:
         return CheckResult("SKIPPED", plan, [], 0.0)
-    notes: list[str] = []
+    notes: list[str] = list(plan.not_built)
     result = gradle(root, plan.tasks, timeout_s, wait_for_lock_s)
     output = result.stdout + "\n" + result.stderr
     skipped: list[str] = []
-    while plan.style and not result.ok:
+    droppable = set(plan.style) | set(plan.guessed)
+    while droppable and not result.ok:
         # Gradle names one unknown task and runs nothing: drop it and run again.
-        missing = {
-            (m["task"] or m["match"]).rsplit(":", 1)[-1] for m in MISSING_TASK.finditer(output)
-        }
-        unknown = [t for t in plan.style if t.rsplit(":", 1)[-1] in missing]
+        missing = {_missing_name(m) for m in MISSING_TASK.finditer(output)}
+        unknown = [t for t in plan.tasks if t in droppable and _named(t, missing)]
         if not unknown:
             break
         skipped += unknown
+        droppable -= set(unknown)
+        plan.compile = [t for t in plan.compile if t not in unknown]
+        plan.test = [t for t in plan.test if t not in unknown]
         plan.style = [t for t in plan.style if t not in unknown]
+        if not plan.tasks:
+            break
         result = gradle(root, plan.tasks, timeout_s, wait_for_lock_s)
         output = result.stdout + "\n" + result.stderr
-    if skipped:
-        notes.append(f"Skipped code-style tasks Gradle does not know: {', '.join(skipped)}.")
+    style = [t for t in skipped if t not in plan.guessed]
+    if style:
+        notes.append(f"Skipped code-style tasks Gradle does not know: {', '.join(style)}.")
+    guessed = [t for t in skipped if t in plan.guessed]
+    if guessed:
+        notes.append(
+            f"Skipped Kotlin Multiplatform tasks Gradle does not know: {', '.join(guessed)}."
+        )
+    if not plan.tasks:
+        return CheckResult("SKIPPED", plan, [], result.duration_s, notes=notes)
     problems = parse_output(output, root)
     failed = failed_tasks(output)
     if not any(_is_style_task(t) for t in failed):
