@@ -60,6 +60,10 @@ build_timeout_min = 20  # one build check
 
 [device]
 tester = "user"         # user | agent | both | checks_only
+smoke_launch = false    # Android: install, open the app and look for a crash after the checks
+smoke_seconds = 8       # how long the app runs in the smoke launch
+crash_capture = false   # Android: read the app's crashes from the device while you test
+serial = ""             # which device, when more than one is connected (see `adb devices`)
 
 [git]
 allow_commit = false    # may a finished task be committed when you ask?
@@ -79,6 +83,7 @@ allowed_providers = ["claude", "codex", "agy"]
 [project]
 platforms = ["android"]   # detected by setup; empty means detect each time
 variant = "debug"         # the build variant checks use, for example "stagingDebug"
+app_module = ""           # the app module to install, when there is more than one (":app")
 backend_env = "staging"   # agents never point the app at production
 
 [paths]
@@ -92,8 +97,8 @@ android = "mvvm-udf"      # a profile id, or "existing" for the project's own pa
 [locales]
 supported = ["en", "ar"]  # new strings must exist in each
 
-[checks]
-definition_of_done = ["compile", "lint", "impacted_tests", "detectors"]
+[checks]                  # remove a value to skip that check
+definition_of_done = ["compile", "lint", "impacted_tests", "style", "screenshots", "detectors"]
 
 [privacy]
 allowed_providers = ["claude"]   # only these vendors may see this project's code

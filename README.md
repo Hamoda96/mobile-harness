@@ -38,7 +38,8 @@ review, or the Arabic layout breaks.
 | | |
 |---|---|
 | 🧑‍⚖️ **Cross-vendor review** | The reviewer always comes from a different vendor than the author, so they do not share blind spots. |
-| 🧪 **The harness runs the checks** | Build, lint and impacted tests run outside the model, for zero tokens. Results are bound to an exact snapshot hash. An agent saying "all tests pass" counts for nothing. |
+| 🧪 **The harness runs the checks** | Build, lint, code style and impacted tests run outside the model, for zero tokens. Results are bound to an exact snapshot hash. An agent saying "all tests pass" counts for nothing. Old lint and style problems in files nobody touched never trap the team in a loop. |
+| 📸 **Screenshots and crashes** | Screenshot tests run in verify mode and are never re-recorded by an agent. Opt-in: the harness opens the app on your device after the checks, and collects its crashes while you test. |
 | 🚫 **Tamper-proof tests** | Editing an existing test, adding `@Ignore`, suppressing lint or re-recording a screenshot is flagged, and needs a reason or your approval. |
 | 📱 **Mobile-aware detectors** | Missing database migrations, new permissions, privacy manifest changes, SDK level changes, duplicate libraries, hardcoded strings and RTL issues. |
 | 🧾 **Evidence-first QA** | Every acceptance criterion gets a test, a screenshot, a log or a check. The report shows what was verified ✓ and what was not ⚠. |
@@ -78,7 +79,7 @@ flowchart LR
 
 | Platform | Detect | Gates | Status |
 |---|---|---|---|
-| Android | ✅ | ✅ Gradle compile, lint and impacted unit tests, Android detectors | **v0.1** |
+| Android | ✅ | ✅ Gradle compile, lint, code style and impacted unit tests, screenshot tests, Android detectors, opt-in smoke launch and crash capture | **v0.1** |
 | iOS | ✅ | MobileBuildMCP, SwiftLint, target tests | v0.2 |
 | Kotlin Multiplatform | ✅ | Android + iOS targets | v0.2 |
 | Flutter | ✅ | `flutter analyze`, related tests, goldens | v0.3 |
@@ -154,7 +155,7 @@ tester = "user"            # user | agent | both | checks_only
   scan finds, what agents are told, and the suggested commit message.
 - [Coexistence](docs/coexistence.md): working next to other agent setups, such as the older
   android-agent-harness kit.
-- [Android](docs/platforms/android.md): detection, impacted-module checks, Android detectors and doctor.
+- [Android](docs/platforms/android.md): detection, impacted-module checks, code style, screenshot tests, smoke launch, crash capture, Android detectors and doctor.
 
 ## Roadmap
 

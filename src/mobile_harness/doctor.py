@@ -177,8 +177,34 @@ def project_checks(start: Path | None = None) -> list[Line]:
         lines.append(Line(None, "config", note))
     if paths.config.exists():
         lines += architecture_checks(detection.platforms, cfg)
+    if "android" in detection.platforms:
+        lines += device_checks(root, cfg)
     lines += coexistence_checks(root, cfg)
     return lines
+
+
+def device_checks(root: Path, cfg: dict) -> list[Line]:
+    """Only when the smoke launch or crash capture is on: is a device ready?"""
+    device_cfg = cfg.get("device", {})
+    wanted = [
+        name
+        for name, key in (("smoke launch", "smoke_launch"), ("crash capture", "crash_capture"))
+        if device_cfg.get(key)
+    ]
+    if not wanted:
+        return []
+    from .platforms.android import device as android_device
+
+    adb = android_device.adb_path(root)
+    if adb is None:
+        return [Line(False, "device", "adb not found", "Install Android SDK platform-tools.")]
+    found, why = android_device.choose_device(adb, str(device_cfg.get("serial") or ""))
+    label = " and ".join(wanted)
+    if found is None:
+        return [
+            Line(None, "device", f"{why}; {label} will be skipped until one is", "Connect one.")
+        ]
+    return [Line(True, "device", f"{found.label} ({found.serial}) for {label}")]
 
 
 def architecture_checks(platforms: list[str], cfg: dict) -> list[Line]:

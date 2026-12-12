@@ -48,6 +48,17 @@ and the project uses [Semantic Versioning](https://semver.org/).
   (`mobile-harness task include-edits`: checked, reviewed, committed, never rolled back)
   or undoes them.
 - The Lead sees a short reminder of its rules each time it is about to talk to the user.
+- Android code style: ktlint, kotlinter, detekt and Spotless are found in module builds,
+  the root build and convention plugins, and run on the changed modules. Only problems in
+  the changed files go back to the Implementer; old ones are a note in the review pack.
+  Android Lint follows the same rule.
+- Android screenshot tests (Roborazzi, Paparazzi, Compose Preview Screenshot Testing) run
+  in verify mode when UI files change. Differences are shown to you and QA; agents never
+  record new screenshots.
+- Android smoke launch (opt-in): after the checks pass, install the app, open it and look
+  for a crash, with zero tokens. A crash goes back to the Implementer with its stack trace.
+- Android crash capture (opt-in): the app's crashes while you test a finished change are
+  read from the device and shown in the report.
 
 ### Fixed
 - The agy guard is installed where Antigravity reads global hooks

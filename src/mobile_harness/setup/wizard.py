@@ -9,6 +9,7 @@ from typing import Any
 from .. import architecture, coexist, config
 from ..architecture import Report
 from ..config.schema import (
+    DEFAULT_DONE,
     DEFAULT_GLOBAL,
     DEFAULT_PROJECT,
     PROVIDERS,
@@ -18,6 +19,7 @@ from ..config.schema import (
 )
 from ..core import snapshot
 from ..paths import ProjectPaths, global_config_path
+from ..platforms.android import gates as android_gates
 from ..platforms.android import project as android_project
 from ..platforms.detect import detect
 from ..providers import REGISTRY
@@ -287,8 +289,8 @@ def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
     cfg["project"]["platforms"] = platforms
     _architecture(p, root, cfg, platforms)
 
+    project = android_project.load(root) if "android" in platforms else None
     if "android" in platforms:
-        project = android_project.load(root)
         flavors = sorted(
             {f for m in (project.modules.values() if project else []) for f in m.flavors}
         )
@@ -313,11 +315,24 @@ def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
         "Which backend should agents use when they run the app? (never production)",
         cfg["project"].get("backend_env", "staging"),
     )
-    if p.confirm("Run lint in the checks? (slower, catches more)", True):
-        done = ["compile", "lint", "impacted_tests", "detectors"]
-    else:
-        done = ["compile", "impacted_tests", "detectors"]
+    done = list(DEFAULT_DONE)
+    if not p.confirm("Run Android Lint in the checks? (slower, catches more)", True):
+        done.remove("lint")
     cfg["checks"]["definition_of_done"] = done
+    if "android" in platforms and project is not None:
+        for line in android_gates.describe(android_gates.find(project)):
+            p.say(line)
+        device = cfg.setdefault("device", {})
+        device["smoke_launch"] = p.confirm(
+            "After the checks pass, install the app on your connected device or emulator, "
+            "open it and look for a crash? (zero tokens; needs a device)",
+            bool(device.get("smoke_launch", False)),
+        )
+        device["crash_capture"] = p.confirm(
+            "While you test a finished change, collect the app's crashes from the device "
+            "for the report?",
+            bool(device.get("crash_capture", False)),
+        )
 
     global_cfg = config.load_global()
     allowed = global_cfg.get("privacy", {}).get("allowed_providers", list(PROVIDERS))

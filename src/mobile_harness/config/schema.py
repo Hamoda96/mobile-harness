@@ -100,11 +100,21 @@ DEFAULT_GLOBAL: dict[str, Any] = {
         "agent_timeout_min": 30,
         "build_timeout_min": 20,
     },
-    "device": {"tester": "user", "smoke_launch": False, "crash_capture": False},
+    "device": {
+        "tester": "user",
+        "smoke_launch": False,  # after the checks: install, open the app, look for a crash
+        "smoke_seconds": 8,
+        "crash_capture": False,  # read the app's crashes while you test a change
+        "serial": "",  # which device, when several are connected
+    },
     "git": {"allow_commit": False, "allow_push": False},
     "debug": {"enabled": True, "retention_days": 14},
     "privacy": {"allowed_providers": list(PROVIDERS)},
 }
+
+# The zero-token checks a change must pass before QA. style and screenshots run only when
+# the project has the tools; screenshot differences are shown, never enforced.
+DEFAULT_DONE = ("compile", "lint", "impacted_tests", "style", "screenshots", "detectors")
 
 DEFAULT_PROJECT: dict[str, Any] = {
     "schema_version": SCHEMA_VERSION,
@@ -115,7 +125,7 @@ DEFAULT_PROJECT: dict[str, Any] = {
         "generated": list(DEFAULT_GENERATED),
     },
     "locales": {"supported": ["en"]},
-    "checks": {"definition_of_done": ["compile", "lint", "impacted_tests", "detectors"]},
+    "checks": {"definition_of_done": list(DEFAULT_DONE)},
     # architecture.<platform> = a profile id, or "existing" for the project's own pattern.
     "architecture": {},
 }

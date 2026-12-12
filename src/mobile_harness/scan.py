@@ -13,6 +13,7 @@ from typing import Any
 from . import architecture, config, conventions
 from .architecture import Report
 from .paths import ProjectPaths
+from .platforms.android import gates
 from .platforms.android import project as android_project
 from .platforms.android import stack as android_stack
 from .platforms.detect import detect
@@ -93,6 +94,7 @@ def _android_lines(root: Path, sources: Sources) -> list[str]:
     )
     if locales:
         lines.append(f"- Translations: {', '.join(locales)} [detected]")
+    lines += [f"- {line} [detected]" for line in gates.describe(gates.find(project))]
     return lines + android_stack.describe(root, project, sources)
 
 
