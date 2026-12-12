@@ -373,11 +373,13 @@ class Policy:
         sub = words[0] if words else ""
         if self.role in SUBAGENT_ROLES:
             return _deny("Team agents do not run mobile-harness; the Lead does.")
-        if sub in ("approve", "guard", "uninstall", "setup") or (
-            sub == "rules" and "remove" in words
+        action = words[1] if len(words) > 1 else ""
+        if (
+            sub in ("approve", "guard", "uninstall", "setup")
+            or (sub == "rules" and "remove" in words)
+            or (sub == "coexist" and action in ("pause", "resume"))
         ):
             return _deny(f"`mobile-harness {sub}` is for the user, in their own terminal.")
-        action = words[1] if len(words) > 1 else ""
         raw = " ".join(["mobile-harness", *args])
         if "--on-my-responsibility" in args:
             return _ask("This overrides a project rule on your responsibility.", "command", raw)

@@ -158,8 +158,10 @@ def validate(cfg: dict[str, Any]) -> list[str]:
 def warnings(cfg: dict[str, Any]) -> list[str]:
     """Things that are allowed but deserve attention."""
     notes: list[str] = []
-    impl = cfg.get("roles", {}).get("implementer", {}).get("providers", [])
-    qa = cfg.get("roles", {}).get("qa", {}).get("providers", [])
+    allowed = cfg.get("privacy", {}).get("allowed_providers", list(PROVIDERS))
+    roles = cfg.get("roles", {})
+    impl = [n for n in roles.get("implementer", {}).get("providers", []) if n in allowed]
+    qa = [n for n in roles.get("qa", {}).get("providers", []) if n in allowed]
     if impl and qa and VENDOR.get(impl[0]) == VENDOR.get(qa[0]):
         notes.append(
             "The first QA provider has the same vendor as the first implementer. "

@@ -179,6 +179,15 @@ class PolicyTests(TempHomeTestCase):
         for command, expected in cases.items():
             self.assertEqual(self.verdict(command, role="lead"), expected, command)
 
+    def test_only_the_user_pauses_another_harness(self) -> None:
+        for command, expected in (
+            ("mobile-harness coexist", Verdict.ALLOW),
+            ("mobile-harness coexist status", Verdict.ALLOW),
+            ("mobile-harness coexist pause", Verdict.DENY),
+            ("mobile-harness coexist resume", Verdict.DENY),
+        ):
+            self.assertEqual(self.verdict(command, role="lead"), expected, command)
+
     def test_mcp_tools(self) -> None:
         self.assertEqual(self.policy.check_mcp("mcp__firebase__deploy").verdict, Verdict.ASK)
         self.assertEqual(self.policy.check_mcp("mcp__dart__analyze").verdict, Verdict.ALLOW)
@@ -235,6 +244,40 @@ class HookTests(TempHomeTestCase):
         self.assertEqual(code, 2)
         self.assertIn(".codex/hooks.json", err)
 
+    def agy_event(self, tool: str, args: dict) -> str:
+        return json.dumps(
+            {
+                "hookEventName": "PreToolUse",
+                "toolCall": {"name": tool, "args": args, "id": "call-1"},
+                "stepIdx": 3,
+                "cwd": str(self.root),
+                "conversationId": "c-1",
+            }
+        )
+
+    def test_agy_protocol(self) -> None:
+        # agy reads the answer strictly: exactly decision and reason, exit 0, nothing else.
+        code, out, err = run_hook(
+            "agy", self.agy_event("run_command", {"CommandLine": "git commit -m x"}), self.env
+        )
+        self.assertEqual((code, err), (0, ""))
+        answer = json.loads(out)
+        self.assertEqual(set(answer), {"decision", "reason"})
+        self.assertEqual(answer["decision"], "deny")
+        code, out, _ = run_hook(
+            "agy", self.agy_event("write_file", {"TargetFile": "local.properties"}), self.env
+        )
+        self.assertEqual(json.loads(out)["decision"], "deny")
+        code, out, _ = run_hook(
+            "agy", self.agy_event("read_file", {"AbsolutePath": "README.md"}), self.env
+        )
+        self.assertEqual((code, out), (0, ""))
+
+    def test_agy_lead_is_asked_inline(self) -> None:
+        env = {**os.environ, "MOBILE_HARNESS_ROLE": "lead"}
+        _, out, _ = run_hook("agy", self.agy_event("run_command", {"CommandLine": "git push"}), env)
+        self.assertEqual(json.loads(out)["decision"], "ask")
+
     def test_agy_generic_shapes(self) -> None:
         payload = json.dumps(
             {
@@ -244,8 +287,19 @@ class HookTests(TempHomeTestCase):
             }
         )
         code, out, _ = run_hook("agy", payload, self.env)
-        self.assertEqual(code, 2)
+        self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)["decision"], "deny")
+
+    def test_a_call_without_a_tool_fails_closed(self) -> None:
+        payload = json.dumps({"cwd": str(self.root)})
+        self.assertEqual(run_hook("codex", payload, self.env)[0], 2)
+        self.assertEqual(json.loads(run_hook("agy", payload, self.env)[1])["decision"], "deny")
+        self.assertEqual(run_hook("codex", "", self.env)[0], 2)
+
+    def test_codex_block_is_exit_2_and_stderr_only(self) -> None:
+        code, out, err = run_hook("codex", self.event("Bash", {"command": "git stash"}), self.env)
+        self.assertEqual((code, out), (2, ""))
+        self.assertTrue(err)
 
     def test_writing_a_gitignore_that_mentions_secrets_is_fine(self) -> None:
         payload = self.event("Write", {"file_path": ".gitignore", "content": "local.properties\n"})

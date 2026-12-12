@@ -30,21 +30,32 @@ read the task files of the role that reviews them.
 
 ### How "ask" reaches you
 
-- **Claude Code**: the guard answers `ask`, and you get the normal permission prompt. When
-  Claude Code runs a team role in the background, `ask` becomes `deny`, because nobody is
-  there to answer.
-- **Codex and Antigravity**: their hooks cannot ask, so the action is blocked with a
-  message like `Run: mobile-harness approve a1b2c3`. You run it in your own terminal,
-  read the exact action, and type the confirmation code. The agent retries, and the
-  approval is used once.
+- **Claude Code and Antigravity**: when you talk to them as the Lead, the guard answers
+  `ask`, and you get the CLI's normal permission prompt. When they run a team role in the
+  background, `ask` becomes `deny`, because nobody is there to answer.
+- **Codex**: its hooks cannot ask yet, so the action is blocked with a message like
+  `Run: mobile-harness approve a1b2c3`. You run it in your own terminal, read the exact
+  action, and type the confirmation code. The agent retries, and the approval is used once.
+  Team roles in the other CLIs use the same approvals.
+
+Where each CLI reads the guard from, and how it answers:
+
+| CLI | Hook file | Answer |
+|---|---|---|
+| Claude Code | `~/.claude/settings.json` | exit 0 and a `hookSpecificOutput` JSON answer |
+| Codex | `~/.codex/hooks.json` (trust it once with `/hooks`) | exit 2, the reason on stderr |
+| Antigravity | `~/.gemini/config/hooks.json`, group `mobile-harness-guard` | exit 0 and exactly `{"decision", "reason"}` |
+
+Antigravity reads hook answers strictly: an unknown field or a crash counts as an error,
+and an error lets the tool run. So the guard prints nothing else for agy.
 
 Approvals are files the agents may not touch, and the approve command refuses to run
 without a terminal, so an agent cannot approve itself.
 
 ### Fail closed
 
-If the guard cannot read the hook input, it denies. If an agent's answer does not match
-its JSON schema, the step fails rather than guessing.
+If the guard cannot read the hook input, or cannot find the tool in it, it denies. If an
+agent's answer does not match its JSON schema, the step fails rather than guessing.
 
 ## Secrets
 
@@ -84,6 +95,8 @@ code is never opened as a project.
 
 - mobile-harness has no telemetry and makes no network calls of its own.
 - Each project can limit which vendors may see its code (`privacy.allowed_providers`).
+- Next to another agent harness, the guard and the other harness's hooks both run. See
+  [coexistence.md](coexistence.md).
 - Agent CLIs are started with their own telemetry and error reporting turned off where
   they support it.
 - The debug log stays on your machine. `mobile-harness debug report` makes a zip with
@@ -100,6 +113,7 @@ Known gaps in v0.1:
 
 - Codex runs user hooks only after you trust them once: open `codex`, run `/hooks`, and
   trust the mobile-harness hook. `mobile-harness doctor` reminds you.
-- The Antigravity hook format is not verified yet. `mobile-harness doctor` marks it.
+- The Antigravity hook follows Antigravity's documented hook format, but has not been
+  run against a real agy yet. `mobile-harness doctor` says how to check it once.
 
 To report a vulnerability, see [SECURITY.md](../SECURITY.md).

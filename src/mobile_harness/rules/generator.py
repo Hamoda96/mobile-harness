@@ -13,12 +13,16 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from .. import coexist
 from ..core import snapshot
 from ..paths import ProjectPaths
 
 BEGIN = "<!-- mobile-harness:begin (managed by `mobile-harness rules sync`) -->"
 END = "<!-- mobile-harness:end -->"
 HOOK_MARK = "mobile_harness guard"
+# Antigravity's hooks.json maps a group name to its events, and each group can be
+# switched off with "enabled": false. Ours has its own group.
+AGY_GROUP = "mobile-harness-guard"
 
 SECRET_READ_RULES = [
     "Read(**/local.properties)",
@@ -100,7 +104,7 @@ def sync_project(root: Path, cfg: dict[str, Any]) -> list[str]:
         "lead",
         lead_name=lead.get("name") or "Lead",
         language=lead.get("language_label") or lead.get("language") or "English",
-    )
+    ) + coexist.rules_note(coexist.detect(root))
     record_path = _created_record(paths)
     created = (
         set(json.loads(record_path.read_text(encoding="utf-8"))) if record_path.exists() else set()
@@ -146,11 +150,12 @@ def hook_command(cli: str) -> str:
 
 
 def hook_files(home: Path | None = None) -> dict[str, Path]:
+    """Each CLI's user-level hook file (Antigravity: its documented global hooks file)."""
     home = home or Path.home()
     return {
         "claude": home / ".claude" / "settings.json",
         "codex": home / ".codex" / "hooks.json",
-        "agy": home / ".gemini" / "antigravity-cli" / "hooks.json",
+        "agy": home / ".gemini" / "config" / "hooks.json",
     }
 
 
@@ -184,17 +189,27 @@ def _without_our_hooks(entries: list[Any]) -> list[Any]:
     return kept
 
 
+def _our_entry(cli: str) -> dict[str, Any]:
+    return {
+        "matcher": "*",
+        "hooks": [{"type": "command", "command": hook_command(cli), "timeout": 30}],
+    }
+
+
+def _has_our_hook(entries: Any) -> bool:
+    return isinstance(entries, list) and len(_without_our_hooks(entries)) != len(entries)
+
+
 def install_hook(cli: str, home: Path | None = None) -> Path:
     path = hook_files(home)[cli]
     data = _load_json(path)
+    if cli == "agy":
+        data[AGY_GROUP] = {"enabled": True, "PreToolUse": [_our_entry(cli)]}
+        _write_json(path, data)
+        return path
     hooks = data.setdefault("hooks", {})
     entries = _without_our_hooks(hooks.get("PreToolUse", []))
-    entries.append(
-        {
-            "matcher": "*",
-            "hooks": [{"type": "command", "command": hook_command(cli), "timeout": 30}],
-        }
-    )
+    entries.append(_our_entry(cli))
     hooks["PreToolUse"] = entries
     if cli == "claude":
         permissions = data.setdefault("permissions", {})
@@ -211,6 +226,11 @@ def uninstall_hook(cli: str, home: Path | None = None) -> bool:
     if not path.exists():
         return False
     data = _load_json(path)
+    if cli == "agy":
+        if data.pop(AGY_GROUP, None) is None:
+            return False
+        _write_json(path, data)
+        return True
     hooks = data.get("hooks", {})
     before = len(hooks.get("PreToolUse", []))
     hooks["PreToolUse"] = _without_our_hooks(hooks.get("PreToolUse", []))
@@ -235,5 +255,12 @@ def hook_installed(cli: str, home: Path | None = None) -> bool:
         data = _load_json(path)
     except (OSError, ValueError):
         return False
-    entries = data.get("hooks", {}).get("PreToolUse", [])
-    return len(_without_our_hooks(entries)) != len(entries)
+    if cli == "agy":
+        group = data.get(AGY_GROUP)
+        return (
+            isinstance(group, dict)
+            and group.get("enabled", True) is not False
+            and _has_our_hook(group.get("PreToolUse"))
+        )
+    hooks = data.get("hooks")
+    return isinstance(hooks, dict) and _has_our_hook(hooks.get("PreToolUse", []))

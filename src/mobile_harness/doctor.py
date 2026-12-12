@@ -7,7 +7,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import config
+from . import coexist, config
 from .core import snapshot
 from .paths import ProjectPaths, find_project_root
 from .platforms.android import doctor as android_doctor
@@ -88,8 +88,8 @@ def global_checks() -> list[Line]:
                 Line(
                     None,
                     "agy guard",
-                    "installed; not verified yet on this version",
-                    "Run: mobile-harness doctor --guard-test agy",
+                    "installed; check once that agy runs it",
+                    "In a project, ask agy to read local.properties. The guard should block it.",
                 )
             )
         else:
@@ -147,4 +147,54 @@ def project_checks(start: Path | None = None) -> list[Line]:
     lines.append(Line(not problems, "config", "valid" if not problems else "; ".join(problems)))
     for note in config.warnings(cfg):
         lines.append(Line(None, "config", note))
+    lines += coexistence_checks(root, cfg)
+    return lines
+
+
+def _agy_used(cfg: dict) -> bool:
+    if "agy" not in cfg.get("privacy", {}).get("allowed_providers", list(REGISTRY)):
+        return False
+    roles = cfg.get("roles", {})
+    return any("agy" in roles.get(role, {}).get("providers", []) for role in roles)
+
+
+def coexistence_checks(root: Path, cfg: dict) -> list[Line]:
+    found = coexist.detect(root)
+    lines: list[Line] = []
+    kit = found.kit
+    if kit:
+        name = f"{coexist.KIT} {kit.version}"
+        if found.blocks_agy() and _agy_used(cfg):
+            again = " again (a kit update can do this)" if kit.pause_recorded else ""
+            lines.append(
+                Line(
+                    False,
+                    "old harness",
+                    f"{name}: its agy hooks are on{again}, so agy cannot edit files here",
+                    "Run: mobile-harness coexist pause (it needs the agy guard: mobile-harness "
+                    "rules sync --hooks), or leave agy out with: mobile-harness setup project",
+                )
+            )
+        elif kit.paused:
+            lines.append(Line(True, "old harness", f"{name}: its agy hooks are paused"))
+        else:
+            lines.append(Line(True, "old harness", f"{name}: agy is not used in this project"))
+        for rewritten in kit.rewrites:
+            lines.append(
+                Line(
+                    None,
+                    rewritten,
+                    "the old harness rewrites this file when it updates",
+                    "After each update of the old harness, run: mobile-harness rules sync",
+                )
+            )
+    for rules_file in found.harness_words:
+        lines.append(
+            Line(
+                None,
+                rules_file,
+                "has rules from another agent harness",
+                "Check that they do not contradict the mobile-harness block.",
+            )
+        )
     return lines

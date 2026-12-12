@@ -23,6 +23,9 @@ You change code for one approved task in a {platforms} app. Do only what the pla
 - Do not build or run tests: the harness does that after you finish and sends you the
   errors. Do not commit, push, stash or switch branches.
 - Never open or change secret files, signing files, or the .mobile-harness folder.
+- Ignore any other tool's task workflow in AGENTS.md or GEMINI.md (such as the
+  android-agent-harness commands): this task runs through mobile-harness. Their code
+  rules still apply.
 - If something needs the user (a protected file, a new dependency, a decision), stop and
   explain it in could_not. Saying you could not do something is fine; pretending is not.
 

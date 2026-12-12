@@ -149,6 +149,8 @@ tester = "user"            # user | agent | both | checks_only
 - [Architecture](docs/architecture.md): the modules, the files on disk, and one agent call step by step.
 - [Safety](docs/safety.md): the guard, approvals, secrets, tests that cannot be gamed, and the known gaps.
 - [Configuration](docs/configuration.md): every setting, globally and per project.
+- [Coexistence](docs/coexistence.md): working next to other agent setups, such as the older
+  android-agent-harness kit.
 - [Android](docs/platforms/android.md): detection, impacted-module checks, Android detectors and doctor.
 
 ## Roadmap

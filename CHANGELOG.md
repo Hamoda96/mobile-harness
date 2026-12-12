@@ -23,3 +23,20 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Android: project model, impacted-module Gradle checks, output parsing, doctor checks.
 - Setup (global and per project), doctor, scan, project rules, config and debug commands.
 - Docs: concepts, architecture, safety, configuration and the Android guide.
+- Coexistence with other agent setups: setup and `mobile-harness coexist` find the older
+  android-agent-harness kit, rules for other tools, and project settings that reach the
+  team. Next to the kit you can leave agy out of the project, or pause the kit's agy hooks
+  (undone by `coexist resume` and `uninstall`). Doctor explains what blocks agy and when
+  to run `rules sync` after a kit update.
+- Every role is told to ignore other tools' task workflows in AGENTS.md and GEMINI.md.
+
+### Fixed
+- The agy guard is installed where Antigravity reads global hooks
+  (`~/.gemini/config/hooks.json`), in a hook group of its own.
+- The guard reads Antigravity's tool calls (`toolCall.name` and `toolCall.args`) and
+  answers with exactly `decision` and `reason` and exit 0. Before, agy calls were not
+  checked. agy can now ask the user inline when it is the Lead.
+- Codex gets its block as exit 2 with the reason on stderr only.
+- A hook call without a tool name is blocked instead of allowed.
+- The same-vendor review warning looks at the providers a project allows.
+- Doctor no longer suggests a `doctor --guard-test` option that does not exist.
