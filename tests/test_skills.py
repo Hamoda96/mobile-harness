@@ -419,7 +419,12 @@ class CliTests(TempHomeTestCase):
         write(self.root, {"App.xcodeproj/project.pbxproj": "{}\n", "App/A.swift": "import UIKit\n"})
         self.cwd = os.getcwd()
         os.chdir(self.root)
-        self.addCleanup(os.chdir, self.cwd)
+
+    def tearDown(self) -> None:
+        # Leave the folder before it is deleted: Windows cannot delete the current folder,
+        # and cleanups added with addCleanup run only after tearDown.
+        os.chdir(self.cwd)
+        super().tearDown()
 
     def run_cli(self, *args: str, tty: bool = False) -> tuple[int, str]:
         out = io.StringIO()
