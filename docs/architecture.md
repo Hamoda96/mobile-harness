@@ -46,6 +46,7 @@ flowchart TB
 | `coexist.py` | Other agent setups in the project, and pausing the older Android kit's agy hooks. |
 | `skills/` | The catalog of reviewed agent skills, their hash check, the content review and the installer. |
 | `mcp/` | The catalog of MCP servers, and writing one definition into each CLI's project config. |
+| `accounts.py` | GitHub accounts: each project's commit identity, SSH key or token helper, in its own git config. |
 | `redact.py`, `debuglog.py` | Secret masking, and the local debug log. |
 
 ## Files on disk
@@ -61,7 +62,8 @@ Per project, in `.mobile-harness/` (hidden from git through `.git/info/exclude`)
   usage.jsonl           every agent run: tokens, cost, duration
   approvals/            pending and granted approvals
   mcp.json              the MCP servers mobile-harness added, per CLI
-  backups/              each CLI config file as it was before an MCP change
+  account.json          the GitHub account in use, and the git settings it replaced
+  backups/              each config file as it was before an MCP or account change
   debug/                daily debug log (secrets removed), kept 14 days
   runs/<task>/<role>-N/ working files of each agent call
   tasks/active/<task>/  the open task: task.json, request.md, plan.json, qa.json, ...

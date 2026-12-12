@@ -18,7 +18,7 @@ from typing import Any
 
 from . import __version__, config
 from .config import toml_io
-from .config.schema import PROVIDERS, ROLES
+from .config.schema import PROVIDERS, ROLES, deep_merge
 from .core import flow
 from .core.approvals import Approvals
 from .core.tasks import VERIFIED_BY, Size, TaskError, TaskStore, TaskType
@@ -495,6 +495,212 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _account_lines(cfg: dict[str, Any], current: str) -> list[str]:
+    from . import accounts
+
+    found = accounts.load(cfg)
+    if not found:
+        return [
+            "No accounts yet. Add one:",
+            "  mobile-harness account add <id> --login <github user> --name <name> "
+            "--email <commit email> [--ssh-key ~/.ssh/<key>]",
+        ]
+    lines = ["Accounts:"]
+    for account in found.values():
+        mark = "*" if account.id == current else " "
+        key = f", key {account.ssh_key}" if account.ssh_key else ""
+        here = "   <- this project" if account.id == current else ""
+        lines.append(
+            f" {mark} {account.id}: {account.login} on {account.host}, {account.email}{key}{here}"
+        )
+    return lines
+
+
+def cmd_account(args: argparse.Namespace) -> int:
+    """GitHub accounts: defined once on this computer, each project picks one."""
+    from . import accounts
+
+    root = find_project_root()
+    paths = ProjectPaths(root) if root else None
+    global_cfg = config.load_global()
+    project_raw = toml_io.load(paths.config) if paths is not None and paths.config.exists() else {}
+    cfg = config.effective(global_cfg, project_raw)
+    current = accounts.chosen_id(root, cfg) if root is not None else ""
+    found = accounts.load(global_cfg)
+    action = args.account_action
+
+    if action == "list":
+        print("\n".join(_account_lines(global_cfg, current)))
+        hosts = sorted({a.host for a in found.values()} | {"github.com"})
+        for host in hosts:
+            logins = accounts.gh_logins(host)
+            if logins:
+                active = accounts.gh_active_login(host)
+                named = [f"{login} (active)" if login == active else login for login in logins]
+                print(f"gh is signed in on {host} as: {', '.join(named)}")
+                known = {a.login for a in found.values() if a.host == host}
+                extra = [login for login in logins if login not in known]
+                if extra:
+                    print(f"  Not added yet: {', '.join(extra)}")
+        if root is not None and not current:
+            print("This project uses the computer's own git name and email.")
+        return EXIT_OK
+
+    if action == "check":
+        if root is None:
+            print("Run this inside your app's git repository.")
+            return EXIT_FAIL
+        lines = accounts.doctor_lines(root, cfg)
+        if not lines:
+            print("This project uses the computer's own git name and email.")
+            return EXIT_OK
+        for ok, detail, fix in lines:
+            mark = {True: "✓", False: "✗", None: "⚠"}[ok]
+            print(f"{mark} {detail}" + (f"\n    fix: {fix}" if fix and ok is not True else ""))
+        return EXIT_FAIL if any(ok is False for ok, _, _ in lines) else EXIT_OK
+
+    if not args.id:
+        print(f"Name the account: mobile-harness account {action} <id>")
+        return EXIT_FAIL
+
+    if action == "add":
+        if not (args.login and args.name and args.email):
+            print("Give --login (the GitHub user), --name and --email (for commits).")
+            return EXIT_FAIL
+        account = accounts.Account(
+            args.id, args.login, args.name, args.email, args.host, args.ssh_key or ""
+        )
+        updated = deep_merge(global_cfg, {})
+        updated.setdefault("accounts", {})[account.id] = account.to_cfg()
+        problems = [p for p in accounts.problems(updated) if p.startswith("accounts.")]
+        if problems:
+            print("Not saved:\n- " + "\n- ".join(problems))
+            return EXIT_FAIL
+        key = account.key_path
+        if key is not None and not key.is_file():
+            print(f"Not saved: {args.ssh_key} is not a file. Give the private key, not the .pub.")
+            return EXIT_FAIL
+        config.save_global(updated)
+        print(f"{'Updated' if args.id in found else 'Added'} {account.label()}")
+        if account.login not in accounts.gh_logins(account.host):
+            print(
+                f"gh is not signed in as {account.login} yet. For HTTPS remotes, run: "
+                f"gh auth login --hostname {account.host}"
+            )
+        print(f"Use it in a project: mobile-harness account use {account.id}")
+        return EXIT_OK
+
+    if action == "remove":
+        if args.id not in found:
+            print(f"No account {args.id}. See: mobile-harness account list")
+            return EXIT_FAIL
+        if args.id == current:
+            print("This project uses it. Run `mobile-harness account use none` first.")
+            return EXIT_FAIL
+        updated = deep_merge(global_cfg, {})
+        updated["accounts"].pop(args.id)
+        if updated.get("git", {}).get("account") == args.id:
+            updated["git"]["account"] = ""
+        config.save_global(updated)
+        print(f"Removed {args.id}. Projects that used it keep their git settings until you run")
+        print("`mobile-harness account use none` or pick another account there.")
+        return EXIT_OK
+
+    # use
+    if root is None or paths is None:
+        print("Run this inside your app's git repository.")
+        return EXIT_FAIL
+    chosen_account: accounts.Account | None = None
+    if args.id != "none":
+        chosen_account = found.get(args.id)
+        if chosen_account is None:
+            print(f"No account {args.id}.")
+            print("\n".join(_account_lines(global_cfg, current)))
+            return EXIT_FAIL
+    if paths.config.exists():
+        store = TaskStore(paths)
+        if store.active() is not None:
+            print("A task is open. Finish or close it first, so its commits keep one identity.")
+            return EXIT_FAIL
+    chosen = accounts.plan(root, chosen_account)
+    for note in chosen.notes:
+        print(f"Note: {note}")
+    for key in chosen.kept:
+        print(f"{key}: left alone, you changed it yourself")
+    if chosen.changes:
+        print("This repository's git config (.git/config) changes:")
+        print("\n".join(chosen.lines()))
+        if not args.yes:
+            if not sys.stdin.isatty():
+                print("\nNothing changed. Add --yes to go ahead.")
+                return EXIT_FAIL
+            if input("\nGo ahead? [y/N] ").strip().lower() not in ("y", "yes"):
+                print("Nothing changed.")
+                return EXIT_OK
+    else:
+        print("Nothing to change in the git config.")
+    backup = accounts.apply(root, chosen)
+    if paths.config.exists():
+        raw = toml_io.load(paths.config)
+        raw.setdefault("git", {})["account"] = chosen_account.id if chosen_account else ""
+        config.save_project(raw, paths)
+    if chosen_account is None:
+        print("✓ This project uses the computer's own git name and email again.")
+    else:
+        print(f"✓ This project commits as {chosen_account.name} <{chosen_account.email}>.")
+        where = accounts.remote(root)
+        if (
+            where is not None
+            and not where.ssh
+            and where.host == chosen_account.host
+            and chosen_account.login not in accounts.gh_logins(chosen_account.host)
+        ):
+            print(
+                f"Pushing over HTTPS needs gh signed in as {chosen_account.login}: "
+                f"gh auth login --hostname {chosen_account.host}"
+            )
+    if backup is not None:
+        print(f"Backup of the old git config: {backup.relative_to(root).as_posix()}")
+    return EXIT_OK
+
+
+def cmd_git_credential(args: argparse.Namespace) -> int:
+    """git's credential helper for a project's account: gh gives the token, nothing is kept.
+
+    git runs it; agents never do (the guard denies it). It answers only `get`, only for its
+    own host and login, and prints nothing else to stdout.
+    """
+    from . import accounts
+
+    if args.operation != "get":
+        return EXIT_OK  # store and erase: gh owns the token, so there is nothing to do
+    request: dict[str, str] = {}
+    for line in sys.stdin:
+        line = line.rstrip("\r\n")
+        if not line:
+            break
+        key, _, value = line.partition("=")
+        request[key] = value
+    if request.get("protocol", "https") != "https":
+        return EXIT_OK
+    if request.get("host", "").lower() != args.host.lower():
+        return EXIT_OK
+    if request.get("username") and request["username"] != args.login:
+        return EXIT_OK
+    account = accounts.Account("", args.login, "", "", args.host)
+    token = accounts.gh_token(account)
+    if token is None:
+        print(
+            f"mobile-harness: gh has no token for {args.login} on {args.host}. "
+            f"Run: gh auth login --hostname {args.host}",
+            file=sys.stderr,
+        )
+        return EXIT_OK
+    sys.stdout.write(f"username={args.login}\npassword={token}\n")
+    sys.stdout.flush()
+    return EXIT_OK
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     """Run the zero-token gates on the current changes (against HEAD, or the task's start)."""
     from .core import snapshot
@@ -753,6 +959,12 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
 
         for name in mcp.remove_all(root):
             print(f"removed the MCP servers mobile-harness added from {name}")
+        from . import accounts
+
+        given_back = accounts.plan(root, None)
+        if given_back.changes:
+            accounts.apply(root, given_back)
+            print("gave back this repository's own git name, email and credentials")
         turned_on = coexist.resume_kit_hooks(root)
         if turned_on:
             print(f"turned the {coexist.KIT} kit's agy hooks back on: {', '.join(turned_on)}")
@@ -831,6 +1043,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     mcp_cmd.add_argument("--yes", action="store_true", help="do not ask before changing")
     mcp_cmd.set_defaults(func=cmd_mcp)
+    account = sub.add_parser(
+        "account", help="GitHub accounts: the name, email and key each project uses"
+    )
+    account.add_argument(
+        "account_action",
+        nargs="?",
+        choices=["list", "add", "remove", "use", "check"],
+        default="list",
+    )
+    account.add_argument("id", nargs="?", help="your name for the account, e.g. work; use: none")
+    account.add_argument("--login", help="add: the GitHub user name")
+    account.add_argument("--name", help="add: the name on commits")
+    account.add_argument("--email", help="add: the email on commits")
+    account.add_argument("--ssh-key", help="add: the private key for SSH remotes")
+    account.add_argument("--host", default="github.com", help="add: the GitHub host")
+    account.add_argument("--yes", action="store_true", help="use: do not ask before changing")
+    account.set_defaults(func=cmd_account)
+    credential = sub.add_parser("git-credential", help=argparse.SUPPRESS)
+    credential.add_argument("--host", required=True)
+    credential.add_argument("--login", required=True)
+    credential.add_argument("operation", nargs="?", default="get")
+    credential.set_defaults(func=cmd_git_credential)
     check = sub.add_parser("check", help="run the zero-token checks on the current changes")
     check.add_argument("--detectors-only", action="store_true", help="skip the build")
     check.add_argument("--json", action="store_true")

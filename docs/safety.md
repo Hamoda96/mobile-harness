@@ -65,7 +65,10 @@ agent's answer does not match its JSON schema, the step fails rather than guessi
   (private keys, GitHub, OpenAI, Anthropic, AWS, Google, Slack, GitLab and npm tokens,
   JWTs, credentials in URLs, and values of keys named like passwords or tokens).
 - The secrets detector fails the gate when an agent writes a credential into the code.
-- mobile-harness stores no tokens. Each CLI keeps its own sign-in.
+- mobile-harness stores no tokens. Each CLI keeps its own sign-in, and gh keeps your
+  GitHub accounts. A project's HTTPS pushes get the token from gh through a helper that
+  only git runs; agents cannot run it, `gh auth token` or `git credential`, and cannot
+  read the keychain. See [accounts.md](accounts.md).
 
 ## Tests cannot be gamed
 

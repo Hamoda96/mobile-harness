@@ -19,7 +19,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import architecture, config, conventions, mcp, proc, skills
+from .. import accounts, architecture, config, conventions, mcp, proc, skills
 from ..config.schema import DEFAULT_DONE, ROLES, VENDOR
 from ..debuglog import DebugLog
 from ..detectors import Finding, Severity, run_all
@@ -330,7 +330,9 @@ def start_task(
     if dirty:
         task.record_decision("continue_on_top", files=len(dirty))
     if pr is not None:
-        diff = proc.run(["gh", "pr", "diff", str(pr)], cwd=h.root, timeout=120)
+        # As the project's GitHub account, so a work repository is read with the work login.
+        as_account = accounts.gh_env(h.root, h.cfg) or None
+        diff = proc.run(["gh", "pr", "diff", str(pr)], cwd=h.root, env=as_account, timeout=120)
         if not diff.ok:
             h.store.move(task, State.CANCELLED, h.limits, note="could not read the PR")
             return StepResult(False, f"Could not read pull request #{pr}: {diff.stderr.strip()}")

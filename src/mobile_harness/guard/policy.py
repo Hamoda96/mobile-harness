@@ -306,6 +306,10 @@ class Policy:
             for a in lowered
         ):
             return _deny("Reading the keychain is never allowed.")
+        if program == "secret-tool" and lowered[:1] in (["lookup"], ["search"]):
+            return _deny("Reading the keyring is never allowed.")
+        if program.startswith("git-credential"):
+            return _deny("Credential helpers print passwords. Agents never run them.")
         if program in ("env", "printenv", "set", "export") and not args:
             return _deny("Printing the whole environment can leak secrets.")
         if program in ("mobile-harness", "mh") or (
@@ -388,6 +392,8 @@ class Policy:
         if self.role in SUBAGENT_ROLES:
             return _deny("Team agents do not run mobile-harness; the Lead does.")
         action = words[1] if len(words) > 1 else ""
+        if sub == "git-credential":
+            return _deny("The credential helper prints a token. Only git runs it.")
         if (
             sub in ("approve", "guard", "uninstall", "setup")
             or (sub == "rules" and "remove" in words)
@@ -408,6 +414,12 @@ class Policy:
                 return _ask(HARNESS_ASK[action], "command", raw)
         if sub == "skills" and action in ("add", "update", "remove"):
             return _ask("Installing or removing agent skills needs your approval.", "command", raw)
+        if sub == "account" and action in ("add", "remove", "use"):
+            return _ask(
+                "Changing GitHub accounts or a repository's identity needs your approval.",
+                "command",
+                raw,
+            )
         if sub == "mcp" and action in ("add", "remove"):
             return _ask(
                 "Adding or removing the agents' MCP servers needs your approval.", "command", raw
@@ -427,6 +439,8 @@ class Policy:
         if not rest:
             return ALLOW
         sub, sub_args = rest[0], rest[1:]
+        if sub == "credential" or sub.startswith("credential-"):
+            return _deny("Git credential commands print passwords. Agents never run them.")
         if sub == "push":
             if any(a in ("-f", "--force", "--mirror", "--delete", "-d") for a in sub_args) or any(
                 a.startswith(("--force", "+")) for a in sub_args

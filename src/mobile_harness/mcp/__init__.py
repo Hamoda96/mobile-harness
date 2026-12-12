@@ -16,7 +16,6 @@ import shutil
 import sys
 import tomllib
 from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -276,8 +275,7 @@ def apply(root: Path, changes: list[Change]) -> Path | None:
     """Write the changes, after a backup of each file. Returns the backup folder."""
     if not changes:
         return None
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    backup = ProjectPaths(root).dir / "backups" / f"mcp-{stamp}"
+    backup = ProjectPaths(root).new_backup("mcp")
     ours = managed(root)
     created = _created(root)
     originals = _originals(root)

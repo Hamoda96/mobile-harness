@@ -131,8 +131,11 @@ class WizardTests(TempHomeTestCase):
         home = str(self.tmp / "user")
         self._env = mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home})
         self._env.start()
+        self._gh = mock.patch("mobile_harness.accounts.gh_logins", return_value=[])
+        self._gh.start()
 
     def tearDown(self) -> None:
+        self._gh.stop()
         self._env.stop()
         super().tearDown()
 
@@ -150,6 +153,7 @@ class WizardTests(TempHomeTestCase):
                 "",  # tester: default
                 "n",  # commit
                 "n",  # push
+                "n",  # no GitHub accounts
                 "",  # debug log on
                 "y",  # guard in claude
                 "n",  # guard in codex
@@ -186,6 +190,7 @@ class WizardTests(TempHomeTestCase):
                 "",  # tester
                 "n",  # commit
                 "n",  # push
+                "",  # no GitHub accounts (the default)
                 "",  # debug log
                 "n",  # guard in claude
             ]
