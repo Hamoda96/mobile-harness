@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import unittest
-from pathlib import Path
 
 from mobile_harness.core import snapshot
 from mobile_harness.detectors import Severity, run_all
@@ -170,7 +169,8 @@ class DetectorTests(TempHomeTestCase):
     def test_code_checks(self) -> None:
         self.write(
             "app/src/main/java/app/ui/Home.kt",
-            'fun Home() {\n    Text("Your orders")\n    Box(Modifier.background(Color(0xFF112233)))\n'
+            'fun Home() {\n    Text("Your orders")\n'
+            "    Box(Modifier.background(Color(0xFF112233)))\n"
             "    Row(Modifier.padding(left = 8.dp)) {}\n"
             '    val key = "AIza' + "SyA1234567890abcdefghijklmnopqrstuv" + '"\n}\n',
         )
