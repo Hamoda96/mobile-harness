@@ -30,6 +30,37 @@ class RedactTests(unittest.TestCase):
         self.assertNotIn("xyz123", out)
         self.assertIn("name=app", out)
 
+    def test_code_is_not_hidden(self) -> None:
+        for line in (
+            "val password: String",
+            "val token = repository.getToken()",
+            'storePassword = System.getenv("STORE_PASSWORD")',
+            "apiKey = BuildConfig.API_KEY",
+        ):
+            self.assertEqual(redact(line), line)
+
+    def test_secret_check_for_lines_of_code(self) -> None:
+        from mobile_harness.redact import looks_like_secret
+
+        fake_google = "AIza" + "SyA1234567890abcdefghijklmnopqrstuv"
+        for line in (
+            "storePassword=hunter22",
+            'const val API_KEY = "abc123def456"',
+            f'val key = "{fake_google}"',
+            "Authorization: Bearer abc123def456ghi",
+            "https://bob:s3cret@example.com/repo.git",
+        ):
+            self.assertTrue(looks_like_secret(line), line)
+        for line in (
+            "val password: String",
+            'secrets = ["local.properties", "**/local.properties"]',
+            'const val PREF_TOKEN = "auth_token"',
+            "// Basic implementation of the screen",
+            'url = uri("https://${user}:${token}@maven.example.com")',
+            'password = "changeme123"',
+        ):
+            self.assertFalse(looks_like_secret(line), line)
+
     def test_private_keys_and_urls(self) -> None:
         key = "-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----"
         self.assertEqual(redact(key), "[REDACTED:private-key]")

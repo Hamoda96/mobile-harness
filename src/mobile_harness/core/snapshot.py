@@ -77,7 +77,9 @@ def _large_untracked(root: Path, env: dict[str, str]) -> list[str]:
 
 
 def write_tree(root: Path) -> str:
-    """Return the tree hash of the current working tree. Large untracked files are skipped."""
+    """Return the tree hash of the current working tree. Large untracked files are skipped,
+    and so is .mobile-harness/ (its own files are never part of a snapshot)."""
+    ensure_excluded(root)
     with tempfile.TemporaryDirectory(prefix="mobile-harness-index-") as tmp:
         index = Path(tmp) / "index"
         real_index = git_path(root, "index")

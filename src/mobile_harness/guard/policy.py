@@ -152,6 +152,16 @@ def _strongest(decisions: list[Decision]) -> Decision:
     return ALLOW
 
 
+# Harness commands that only the user may decide, so the guard asks them first.
+HARNESS_ASK = {
+    "push": "Pushing needs your approval.",
+    "close": "Committing needs your approval.",
+    "rollback": "Rolling back undoes the agents' changes. It needs your approval.",
+    "waive": "Accepting a failed check or review needs your approval.",
+    "budget": "Raising the token budget needs your approval.",
+}
+
+
 class Policy:
     def __init__(self, root: Path, cfg: dict[str, Any] | None = None, role: str = "lead") -> None:
         cfg = cfg or {}
@@ -363,11 +373,22 @@ class Policy:
         sub = words[0] if words else ""
         if self.role in SUBAGENT_ROLES:
             return _deny("Team agents do not run mobile-harness; the Lead does.")
-        if sub in ("approve", "guard", "uninstall") or (sub == "rules" and "remove" in words):
+        if sub in ("approve", "guard", "uninstall", "setup") or (
+            sub == "rules" and "remove" in words
+        ):
             return _deny(f"`mobile-harness {sub}` is for the user, in their own terminal.")
-        if sub == "task" and "push" in words:
+        action = words[1] if len(words) > 1 else ""
+        raw = " ".join(["mobile-harness", *args])
+        if "--on-my-responsibility" in args:
+            return _ask("This overrides a project rule on your responsibility.", "command", raw)
+        if sub == "task" and action in HARNESS_ASK:
+            needs = action != "close" or any(a in ("--commit", "-m", "--message") for a in args)
+            needs = needs and not (action == "rollback" and "--dry-run" in args)
+            if needs:
+                return _ask(HARNESS_ASK[action], "command", raw)
+        if (sub, action) in (("config", "set"), ("rules", "add")):
             return _ask(
-                "Pushing needs your approval.", "command", " ".join(["mobile-harness", *args])
+                "Changing the project's settings or rules needs your approval.", "command", raw
             )
         return ALLOW
 

@@ -55,17 +55,19 @@ class Size(StrEnum):
 TERMINAL = frozenset({State.CLOSED, State.CANCELLED})
 
 TRANSITIONS: dict[State, frozenset[State]] = {
-    State.CREATED: frozenset({State.PLANNING, State.IMPLEMENTING, State.QA, State.CLOSED}),
+    State.CREATED: frozenset(
+        {State.PLANNING, State.IMPLEMENTING, State.QA, State.CLOSED, State.BLOCKED}
+    ),
     State.PLANNING: frozenset({State.AWAITING_ANSWERS, State.PLAN_READY, State.BLOCKED}),
     State.AWAITING_ANSWERS: frozenset({State.PLANNING}),
     State.PLAN_READY: frozenset({State.APPROVED, State.PLANNING}),
-    State.APPROVED: frozenset({State.IMPLEMENTING}),
+    State.APPROVED: frozenset({State.IMPLEMENTING, State.BLOCKED}),
     State.IMPLEMENTING: frozenset({State.CHECKING, State.BLOCKED}),
     State.CHECKING: frozenset({State.IMPLEMENTING, State.QA, State.REVIEW_READY, State.BLOCKED}),
     State.QA: frozenset({State.REVIEW_READY, State.QA_FAILED, State.BLOCKED}),
-    State.QA_FAILED: frozenset({State.IMPLEMENTING, State.BLOCKED}),
+    State.QA_FAILED: frozenset({State.IMPLEMENTING, State.BLOCKED, State.REVIEW_READY}),
     State.REVIEW_READY: frozenset({State.CLOSED, State.CHANGE_REQUESTED}),
-    State.CHANGE_REQUESTED: frozenset({State.IMPLEMENTING, State.PLANNING}),
+    State.CHANGE_REQUESTED: frozenset({State.IMPLEMENTING, State.PLANNING, State.BLOCKED}),
     State.BLOCKED: frozenset(
         {State.PLANNING, State.IMPLEMENTING, State.CHECKING, State.QA, State.REVIEW_READY}
     ),
@@ -226,18 +228,32 @@ def check_transition(task: Task, target: State, limits: Limits, *, tree: str | N
     if current == State.CHECKING and target in (State.QA, State.REVIEW_READY):
         _check_receipt(task, "checks", tree, frozenset({"PASS"}))
     if current == State.QA and target == State.REVIEW_READY:
-        _check_receipt(task, "qa", tree, QA_OK)
+        # A review-only task ends with its findings, whatever the verdict.
+        allowed = QA_OK | {"FAIL"} if task.type == TaskType.REVIEW else QA_OK
+        _check_receipt(task, "qa", tree, allowed)
+    if current in (State.QA_FAILED, State.BLOCKED) and target == State.REVIEW_READY:
+        _check_receipt(task, "qa", tree, frozenset({"WAIVED", "PASS", "CONCERNS"}))
     fixing_qa = current == State.QA_FAILED and target == State.IMPLEMENTING
     if fixing_qa and task.counters["qa_rounds"] >= limits.qa_rounds:
         raise TaskError(
             f"QA failed {limits.qa_rounds} times. Move the task to blocked and ask the user."
         )
-    if target == State.CLOSED and current == State.REVIEW_READY and task.verified_by is None:
+    unverified = task.verified_by is None and task.type != TaskType.REVIEW
+    if target == State.CLOSED and current == State.REVIEW_READY and unverified:
         raise TaskError("Say who tested the change on a device before closing (or 'not_tested').")
+    skipping_plan = (
+        current == State.BLOCKED
+        and target == State.IMPLEMENTING
+        and task.blocked_from in (State.CREATED, State.PLANNING)
+        and not small
+    )
+    if skipping_plan:
+        raise TaskError(f"A size {task.size} task needs an approved plan first.")
     resuming_elsewhere = (
         current == State.BLOCKED
         and task.blocked_from is not None
         and target not in (task.blocked_from, State.PLANNING, State.IMPLEMENTING)
+        and target != State.REVIEW_READY  # allowed only with a passing or waived QA (above)
     )
     if resuming_elsewhere:
         raise TaskError(f"Resume the task where it stopped ({task.blocked_from}).")
@@ -276,6 +292,11 @@ def escalate(task: Task, reason: str, to: Size = Size.M) -> bool:
     return False
 
 
+def _task_order(path: Path) -> tuple[int, str]:
+    number = path.parent.name.split("-", 1)[0]
+    return (int(number) if number.isdigit() else 0, path.parent.name)
+
+
 class TaskStore:
     """One active task per project, stored as JSON under .mobile-harness/tasks/."""
 
@@ -297,7 +318,7 @@ class TaskStore:
     def active(self) -> Task | None:
         if not self.active_dir.is_dir():
             return None
-        found = sorted(self.active_dir.glob("*/task.json"))
+        found = sorted(self.active_dir.glob("*/task.json"), key=_task_order)
         return self._load(found[-1]) if found else None
 
     def get(self, task_id: str) -> Task:
@@ -395,4 +416,5 @@ class TaskStore:
     def finished(self) -> list[Task]:
         if not self.done_dir.is_dir():
             return []
-        return [self._load(path) for path in sorted(self.done_dir.glob("*/task.json"))]
+        found = sorted(self.done_dir.glob("*/task.json"), key=_task_order)
+        return [self._load(path) for path in found]

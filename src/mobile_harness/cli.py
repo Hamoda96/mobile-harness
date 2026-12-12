@@ -1,10 +1,422 @@
-"""Command line interface: `mobile-harness`, with the short alias `mh`."""
+"""Command line interface: `mobile-harness`, with the short alias `mh`.
+
+Most commands are run by the Lead agent; `setup`, `approve` and `uninstall` are for you,
+in your own terminal.
+"""
 
 from __future__ import annotations
 
 import argparse
+import json
+import secrets
+import sys
+import traceback
+from dataclasses import asdict
+from datetime import date
+from pathlib import Path
+from typing import Any
 
-from . import __version__
+from . import __version__, config
+from .config import toml_io
+from .core import flow
+from .core.approvals import Approvals
+from .core.tasks import VERIFIED_BY, Size, TaskError, TaskType
+from .paths import ProjectPaths, find_project_root
+
+EXIT_OK, EXIT_FAIL = 0, 1
+
+
+def _text_arg(value: str | None) -> str:
+    """`-` means: read the text from stdin (so quotes and newlines survive)."""
+    if value in (None, "-"):
+        return sys.stdin.read()
+    return value
+
+
+def _print(result: flow.StepResult, as_json: bool = False) -> int:
+    if as_json:
+        print(json.dumps(asdict(result), ensure_ascii=False, indent=2, default=str))
+    else:
+        print(result.message)
+    return EXIT_OK if result.ok else EXIT_FAIL
+
+
+# ---- task commands --------------------------------------------------------------------------
+
+
+def cmd_task(args: argparse.Namespace) -> int:
+    h = flow.Harness.open()
+    action = args.task_action
+    if action == "new":
+        result = flow.start_task(
+            h,
+            args.title,
+            _text_arg(args.request) if args.request is not None else args.title,
+            TaskType(args.type),
+            Size(args.size),
+            on_dirty=args.on_dirty,
+            pr=args.pr,
+        )
+    elif action == "step":
+        steps = {
+            "plan": flow.plan_step,
+            "implement": flow.implement_step,
+            "check": flow.check_step,
+            "qa": flow.qa_step,
+        }
+        result = steps[args.step](h)
+    elif action == "run":
+        result = flow.start_background(h) if args.background else flow.run_pipeline(h)
+    elif action == "status":
+        result = flow.status(h, wait_s=min(float(args.wait or 0), 540.0))
+    elif action == "show":
+        result = _show(h, args.what)
+    elif action == "answer":
+        result = flow.answer(h, _text_arg(args.text))
+    elif action == "approve":
+        result = flow.approve_plan(h)
+    elif action == "revise":
+        result = flow.revise_plan(h, _text_arg(args.text))
+    elif action == "report":
+        result = flow.review_report(h)
+    elif action == "tested":
+        result = flow.tested(h, args.by)
+    elif action == "waive":
+        result = flow.waive(h, args.item, args.reason)
+    elif action == "change":
+        result = flow.request_change(h, _text_arg(args.text))
+    elif action == "close":
+        result = flow.close(
+            h, commit_message=args.message, on_my_responsibility=args.on_my_responsibility
+        )
+    elif action == "push":
+        result = flow.push(h, on_my_responsibility=args.on_my_responsibility)
+    elif action == "retry":
+        result = flow.retry(h)
+    elif action == "rollback":
+        result = flow.rollback(h, dry_run=args.dry_run)
+    elif action == "cancel":
+        result = flow.cancel(h)
+    elif action == "budget":
+        result = flow.add_budget(h, args.tokens)
+    elif action == "history":
+        text = h.paths.history.read_text(encoding="utf-8") if h.paths.history.exists() else ""
+        result = flow.StepResult(True, text.strip() or "No finished tasks yet.")
+    else:  # pragma: no cover - argparse prevents this
+        raise SystemExit(2)
+    return _print(result, getattr(args, "json", False))
+
+
+def _show(h: flow.Harness, what: str) -> flow.StepResult:
+    task = h.store.require_active()
+    if what == "request":
+        return flow.StepResult(True, task.request)
+    if what == "plan":
+        data = h.load_json(task, "plan.json")
+        from .core import report
+
+        return flow.StepResult(bool(data), report.plan(task, data) if data else "No plan yet.")
+    if what == "questions":
+        files = sorted(h.folder(task).glob("questions-*.json"))
+        if not files:
+            return flow.StepResult(False, "No questions.")
+        from .core import report
+
+        data = json.loads(files[-1].read_text(encoding="utf-8"))
+        return flow.StepResult(True, report.questions(task, data, h.limits.question_rounds))
+    data = h.load_json(task, f"{what}.json")
+    return flow.StepResult(data is not None, json.dumps(data, indent=2, ensure_ascii=False))
+
+
+# ---- other commands -------------------------------------------------------------------------
+
+
+def cmd_setup(args: argparse.Namespace) -> int:
+    from .setup.prompts import Prompter
+    from .setup.wizard import setup_global, setup_project
+
+    if not sys.stdin.isatty():
+        print("Setup asks questions: run it in your own terminal.")
+        return EXIT_FAIL
+    prompter = Prompter()
+    if args.scope == "global":
+        setup_global(prompter)
+    else:
+        root = find_project_root()
+        if root is None:
+            print("Run this inside your app's git repository.")
+            return EXIT_FAIL
+        setup_project(prompter, root)
+    return EXIT_OK
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    from . import doctor
+
+    lines = []
+    if not args.project_only:
+        print("Machine")
+        lines += doctor.global_checks()
+        for line in lines:
+            print("  " + line.render().replace("\n", "\n  "))
+    if not args.global_only:
+        print("Project")
+        project_lines = doctor.project_checks()
+        for line in project_lines:
+            print("  " + line.render().replace("\n", "\n  "))
+        lines += project_lines
+    failed = [line for line in lines if line.ok is False]
+    print(f"\n{len(failed)} problem(s)." if failed else "\nAll good.")
+    return EXIT_FAIL if failed else EXIT_OK
+
+
+def cmd_detect(args: argparse.Namespace) -> int:
+    from .platforms.detect import detect
+
+    root = find_project_root() or Path.cwd()
+    result = detect(root)
+    if not result.platforms:
+        print("No mobile platform detected.")
+        return EXIT_FAIL
+    for platform in result.platforms:
+        print(f"{platform}: {'; '.join(result.evidence[platform])}")
+    return EXIT_OK
+
+
+def cmd_scan(args: argparse.Namespace) -> int:
+    from .scan import scan
+
+    root = find_project_root()
+    if root is None:
+        print("Run this inside your app's git repository.")
+        return EXIT_FAIL
+    print(scan(root))
+    return EXIT_OK
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    """Run the zero-token gates on the current changes (against HEAD, or the task's start)."""
+    from .core import snapshot
+    from .detectors import run_all
+    from .detectors.base import build_context
+    from .platforms.android import checks as android_checks
+    from .platforms.android import project as android_project
+
+    h = flow.Harness.open(require_setup=False)
+    task = h.store.active()
+    if task is not None and str(task.state) == "checking":
+        return _print(flow.check_step(h), args.json)
+    head = snapshot.head(h.root)
+    base = (
+        task.base_tree
+        if task and task.base_tree
+        else (
+            snapshot.git(h.root, "rev-parse", f"{head}^{{tree}}").stdout.strip()
+            if head
+            else snapshot.EMPTY_TREE
+        )
+    )
+    tree = snapshot.write_tree(h.root)
+    changed = [c.path for c in snapshot.changed_files(h.root, base, tree)]
+    lines = [f"{len(changed)} changed file(s)."]
+    ok = True
+    if "android" in h.platforms() and not args.detectors_only:
+        project = android_project.load(h.root)
+        if project:
+            plan = android_checks.plan_checks(
+                project, changed, h.cfg.get("project", {}).get("variant", "debug")
+            )
+            result = android_checks.run_checks(h.root, plan)
+            lines.append(result.summary())
+            ok = result.status in ("PASS", "SKIPPED")
+    findings = run_all(h.root, base, tree)
+    if "android" in h.platforms():
+        findings += android_checks.strings_parity(build_context(h.root, base, tree))
+    from .core.report import findings_text
+
+    lines.append("Findings:\n" + findings_text(findings, limit=40))
+    ok = ok and not any(str(f.severity) == "critical" for f in findings)
+    return _print(flow.StepResult(ok, "\n".join(lines)), args.json)
+
+
+def cmd_approve(args: argparse.Namespace) -> int:
+    root = find_project_root()
+    if root is None:
+        print("Run this inside the app's folder.")
+        return EXIT_FAIL
+    if not sys.stdin.isatty():
+        print("Approvals are given by a person, in their own terminal.")
+        return EXIT_FAIL
+    approvals = Approvals(ProjectPaths(root).approvals)
+    approvals.purge_expired()
+    pending = approvals.pending()
+    if not pending:
+        print("Nothing is waiting for approval.")
+        return EXIT_OK
+    request = approvals.get(args.id) if args.id else None
+    if request is None:
+        for item in pending:
+            print(f"{item.id}  {item.kind}: {item.action}\n          {item.reason}")
+        if args.id:
+            print(f"No pending approval {args.id}.")
+        chosen = input("Approval id (Enter to stop): ").strip()
+        request = approvals.get(chosen) if chosen else None
+        if request is None:
+            return EXIT_FAIL
+    print(f"\nAgent:  {request.agent or 'unknown'} (task {request.task_id or '-'})")
+    print(f"Action: {request.kind}: {request.action}")
+    print(f"Why:    {request.reason}\n")
+    code = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ") for _ in range(4))
+    typed = input(f"Type {code} to allow this once (anything else refuses): ").strip().upper()
+    if typed != code:
+        approvals.deny(request.id)
+        print("Refused.")
+        return EXIT_FAIL
+    if request.kind == "edit":
+        approvals.grant(request.id, uses=50, ttl_s=2 * 3600)
+        print("Allowed: edits to this file for the next 2 hours.")
+    else:
+        approvals.grant(request.id)
+        print("Allowed once, for the next 15 minutes. The agent can retry now.")
+    return EXIT_OK
+
+
+def cmd_guard(args: argparse.Namespace) -> int:
+    from .guard.hook import run_hook
+
+    code, out, err = run_hook(args.cli, sys.stdin.read())
+    if out:
+        sys.stdout.write(out)
+    if err:
+        sys.stderr.write(err)
+    return code
+
+
+def cmd_rules(args: argparse.Namespace) -> int:
+    from .rules import generator
+
+    root = find_project_root()
+    if args.rules_action == "add":
+        return _print(flow.add_rule(flow.Harness.open(), _text_arg(args.text)))
+    if args.rules_action == "sync":
+        if root is not None and ProjectPaths(root).config.exists():
+            cfg = config.effective(config.load_global(), config.load_project(ProjectPaths(root)))
+            for change in generator.sync_project(root, cfg):
+                print(change)
+        if args.hooks:
+            for name in config.load_global().get("privacy", {}).get("allowed_providers", []):
+                print(f"guard installed for {name}: {generator.install_hook(name)}")
+        return EXIT_OK
+    if root is not None:
+        for name in generator.remove_project(root):
+            print(f"removed the mobile-harness block from {name}")
+    if args.hooks:
+        for name in ("claude", "codex", "agy"):
+            if generator.uninstall_hook(name):
+                print(f"guard removed from {name}")
+    return EXIT_OK
+
+
+def _set_dotted(data: dict[str, Any], key: str, value: Any) -> None:
+    node = data
+    parts = key.split(".")
+    for part in parts[:-1]:
+        node = node.setdefault(part, {})
+    node[parts[-1]] = value
+
+
+def _get_dotted(data: dict[str, Any], key: str) -> Any:
+    node: Any = data
+    for part in key.split("."):
+        if not isinstance(node, dict) or part not in node:
+            raise KeyError(key)
+        node = node[part]
+    return node
+
+
+def cmd_config(args: argparse.Namespace) -> int:
+    root = find_project_root()
+    paths = ProjectPaths(root) if root else None
+    global_cfg = config.load_global()
+    project_cfg = config.load_project(paths) if paths and paths.config.exists() else {}
+    if args.config_action == "show":
+        data = (
+            global_cfg
+            if args.scope == "global"
+            else (
+                project_cfg
+                if args.scope == "project"
+                else config.effective(global_cfg, project_cfg)
+            )
+        )
+        print(toml_io.dumps(data))
+        return EXIT_OK
+    if args.config_action == "get":
+        try:
+            value = _get_dotted(config.effective(global_cfg, project_cfg), args.key)
+        except KeyError:
+            print(f"No setting {args.key}.")
+            return EXIT_FAIL
+        print(json.dumps(value, ensure_ascii=False))
+        return EXIT_OK
+    try:
+        value = toml_io.loads(f"v = {args.value}")["v"]
+    except ValueError:
+        value = args.value
+    if args.scope == "project":
+        if paths is None:
+            print("Not inside a project.")
+            return EXIT_FAIL
+        raw = toml_io.load(paths.config) if paths.config.exists() else {}
+        _set_dotted(raw, args.key, value)
+        problems = config.validate(config.effective(global_cfg, raw))
+        if problems:
+            print("Not saved:\n- " + "\n- ".join(problems))
+            return EXIT_FAIL
+        config.save_project(raw, paths)
+    else:
+        _set_dotted(global_cfg, args.key, value)
+        problems = config.validate(global_cfg)
+        if problems:
+            print("Not saved:\n- " + "\n- ".join(problems))
+            return EXIT_FAIL
+        config.save_global(global_cfg)
+    print(f"{args.key} = {json.dumps(value, ensure_ascii=False)}")
+    return EXIT_OK
+
+
+def cmd_debug(args: argparse.Namespace) -> int:
+    h = flow.Harness.open(require_setup=False)
+    if args.debug_action == "clean":
+        print(f"Deleted {h.log.clean(0 if args.all else None)} old log file(s).")
+        return EXIT_OK
+    out = h.paths.dir / f"debug-report-{date.today().isoformat()}.zip"
+    h.log.report(out, days=args.days, extra=flow.environment_summary())
+    print(f"Wrote {out}\nSecrets and emails are removed. Read it before you share it.")
+    return EXIT_OK
+
+
+def cmd_uninstall(args: argparse.Namespace) -> int:
+    import shutil
+
+    from .rules import generator
+
+    root = find_project_root()
+    if root is not None:
+        for name in generator.remove_project(root):
+            print(f"removed the mobile-harness block from {name}")
+        if args.purge:
+            shutil.rmtree(ProjectPaths(root).dir, ignore_errors=True)
+            print("deleted .mobile-harness/")
+    if args.hooks:
+        for name in ("claude", "codex", "agy"):
+            if generator.uninstall_hook(name):
+                print(f"guard removed from {name}")
+    print("Done. To remove the program itself: pipx uninstall mobile-harness")
+    return EXIT_OK
+
+
+# ---- parser ---------------------------------------------------------------------------------
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -13,7 +425,107 @@ def build_parser() -> argparse.ArgumentParser:
         description="The safety and quality harness for AI coding agents on mobile apps.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    parser.add_subparsers(dest="command", metavar="<command>")
+    sub = parser.add_subparsers(dest="command", metavar="<command>")
+
+    setup = sub.add_parser("setup", help="set up this machine or this project (interactive)")
+    setup.add_argument("scope", choices=["global", "project"])
+    setup.set_defaults(func=cmd_setup)
+
+    doctor = sub.add_parser("doctor", help="check that everything is installed and wired")
+    doctor.add_argument("--global-only", action="store_true")
+    doctor.add_argument("--project-only", action="store_true")
+    doctor.set_defaults(func=cmd_doctor)
+
+    sub.add_parser("detect", help="show the platforms this project uses").set_defaults(
+        func=cmd_detect
+    )
+    sub.add_parser("scan", help="write .mobile-harness/understanding.md").set_defaults(
+        func=cmd_scan
+    )
+    check = sub.add_parser("check", help="run the zero-token checks on the current changes")
+    check.add_argument("--detectors-only", action="store_true", help="skip the build")
+    check.add_argument("--json", action="store_true")
+    check.set_defaults(func=cmd_check)
+
+    task = sub.add_parser("task", help="the task flow (used by the Lead)")
+    task.set_defaults(func=cmd_task)
+    tsub = task.add_subparsers(dest="task_action", metavar="<action>", required=True)
+    new = tsub.add_parser("new", help="start a task")
+    new.add_argument("title")
+    new.add_argument("--type", choices=[t.value for t in TaskType], default="feature")
+    new.add_argument("--size", choices=[s.value for s in Size], default="M")
+    new.add_argument("--request", help="the user's request; '-' reads it from stdin")
+    new.add_argument("--on-dirty", choices=["continue", "abort"])
+    new.add_argument("--pr", type=int, help="review this pull request (diff only)")
+    step = tsub.add_parser("step", help="run one step")
+    step.add_argument("step", choices=["plan", "implement", "check", "qa"])
+    run = tsub.add_parser("run", help="run the team until the task needs the user")
+    run.add_argument("--background", action="store_true")
+    status = tsub.add_parser("status", help="where the task is")
+    status.add_argument("--wait", type=float, default=0, help="wait up to N seconds for news")
+    show = tsub.add_parser("show", help="show a task file")
+    show.add_argument("what", choices=["request", "plan", "questions", "qa", "findings"])
+    for name, help_text in (
+        ("answer", "the user's answers to the Planner"),
+        ("revise", "the user's feedback on the plan"),
+        ("change", "a change the user asks for after review"),
+    ):
+        item = tsub.add_parser(name, help=help_text)
+        item.add_argument("text", nargs="?", default="-", help="text, or '-' for stdin")
+    tsub.add_parser("approve", help="the user approved the plan")
+    tsub.add_parser("report", help="the review pack")
+    tested = tsub.add_parser("tested", help="who tested the change on a device")
+    tested.add_argument("--by", required=True, choices=list(VERIFIED_BY))
+    waive = tsub.add_parser("waive", help="the user accepts a finding or a failed QA")
+    waive.add_argument("item", help="'qa' or detector:file:line")
+    waive.add_argument("--reason", required=True)
+    close = tsub.add_parser("close", help="finish the task")
+    close.add_argument("--commit", dest="commit", action="store_true")
+    close.add_argument("-m", "--message")
+    close.add_argument("--on-my-responsibility", action="store_true")
+    push = tsub.add_parser("push", help="push the branch (needs the user's approval)")
+    push.add_argument("--on-my-responsibility", action="store_true")
+    rollback = tsub.add_parser("rollback", help="undo the agents' changes")
+    rollback.add_argument("--dry-run", action="store_true")
+    tsub.add_parser("retry", help="the user asked to try again after the task stopped")
+    tsub.add_parser("cancel", help="stop the task without changing files")
+    budget = tsub.add_parser("budget", help="add tokens to the task budget")
+    budget.add_argument("tokens", type=int)
+    tsub.add_parser("history", help="finished tasks")
+    for item in tsub.choices.values():
+        item.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
+
+    approve = sub.add_parser("approve", help="approve a blocked action (you, in your terminal)")
+    approve.add_argument("id", nargs="?")
+    approve.set_defaults(func=cmd_approve)
+
+    guard = sub.add_parser("guard", help="the pre-tool hook (called by the agent CLIs)")
+    guard.add_argument("cli", choices=["claude", "codex", "agy"])
+    guard.set_defaults(func=cmd_guard)
+
+    rules = sub.add_parser("rules", help="the Lead's instructions, project rules and hooks")
+    rules.add_argument("rules_action", choices=["sync", "add", "remove"])
+    rules.add_argument("text", nargs="?", default="-", help="add: the rule, or '-' for stdin")
+    rules.add_argument("--hooks", action="store_true", help="also the guard hooks in each CLI")
+    rules.set_defaults(func=cmd_rules)
+
+    cfg = sub.add_parser("config", help="show or change settings")
+    cfg.add_argument("config_action", choices=["show", "get", "set"])
+    cfg.add_argument("key", nargs="?")
+    cfg.add_argument("value", nargs="?")
+    cfg.add_argument("--scope", choices=["global", "project", "effective"], default=None)
+    cfg.set_defaults(func=cmd_config)
+
+    debug = sub.add_parser("debug", help="the local debug log")
+    debug.add_argument("debug_action", choices=["report", "clean"])
+    debug.add_argument("--days", type=int, default=3)
+    debug.add_argument("--all", action="store_true", help="clean: delete every log file")
+    debug.set_defaults(func=cmd_debug)
+
+    uninstall = sub.add_parser("uninstall", help="remove what mobile-harness added")
+    uninstall.add_argument("--hooks", action="store_true", help="also the guard hooks")
+    uninstall.add_argument("--purge", action="store_true", help="also delete .mobile-harness/")
+    uninstall.set_defaults(func=cmd_uninstall)
     return parser
 
 
@@ -22,4 +534,41 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command is None:
         parser.print_help()
-    return 0
+        return EXIT_OK
+    if args.command == "config":
+        if args.config_action in ("get", "set") and not args.key:
+            parser.error("config get/set needs a key")
+        if args.config_action == "set" and args.value is None:
+            parser.error("config set needs a value")
+        if args.scope is None:
+            args.scope = "effective" if args.config_action == "show" else "global"
+        if args.config_action == "set" and args.scope == "effective":
+            args.scope = "global"
+    try:
+        return int(args.func(args))
+    except (flow.HarnessError, TaskError) as exc:
+        print(str(exc))
+        return EXIT_FAIL
+    except KeyboardInterrupt:
+        print("Stopped.")
+        return 130
+    except Exception as exc:  # report briefly; the details go to the debug log
+        _log_crash(exc)
+        print(
+            f"mobile-harness hit an unexpected error: {exc}\n"
+            "Details are in the debug log (mobile-harness debug report)."
+        )
+        return EXIT_FAIL
+
+
+def _log_crash(exc: Exception) -> None:
+    try:
+        from .debuglog import DebugLog
+
+        root = find_project_root()
+        if root is not None:
+            DebugLog(ProjectPaths(root).debug).event(
+                "error", error=repr(exc), trace=traceback.format_exc()[-4000:]
+            )
+    except Exception:  # never fail while reporting a failure
+        pass

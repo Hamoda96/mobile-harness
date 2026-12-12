@@ -160,6 +160,25 @@ class PolicyTests(TempHomeTestCase):
         self.assertEqual(self.verdict("mobile-harness task status"), Verdict.DENY)
         self.assertEqual(self.verdict("mobile-harness task status", role="lead"), Verdict.ALLOW)
 
+    def test_the_lead_asks_before_decisions_that_belong_to_the_user(self) -> None:
+        cases = {
+            "mobile-harness task status --wait 480": Verdict.ALLOW,
+            "mobile-harness task close": Verdict.ALLOW,
+            "mobile-harness task rollback --dry-run": Verdict.ALLOW,
+            "mobile-harness task close --commit -m 'Add dark mode'": Verdict.ASK,
+            "mobile-harness task push": Verdict.ASK,
+            "mobile-harness task rollback": Verdict.ASK,
+            "mobile-harness task waive qa --reason 'known'": Verdict.ASK,
+            "mobile-harness task budget 100000": Verdict.ASK,
+            "mobile-harness rules add 'Use Hilt'": Verdict.ASK,
+            "mobile-harness config set git.allow_push true": Verdict.ASK,
+            "mh task push --on-my-responsibility": Verdict.ASK,
+            "mobile-harness setup project": Verdict.DENY,
+            "python3 -m mobile_harness approve": Verdict.DENY,
+        }
+        for command, expected in cases.items():
+            self.assertEqual(self.verdict(command, role="lead"), expected, command)
+
     def test_mcp_tools(self) -> None:
         self.assertEqual(self.policy.check_mcp("mcp__firebase__deploy").verdict, Verdict.ASK)
         self.assertEqual(self.policy.check_mcp("mcp__dart__analyze").verdict, Verdict.ALLOW)

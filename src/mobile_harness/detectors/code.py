@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 
 from ..guard.globs import matches
-from ..redact import redact
+from ..redact import looks_like_secret
 from .base import DiffContext, Finding, Severity
 from .tampering import is_test
 
@@ -46,7 +46,7 @@ def detect(ctx: DiffContext) -> list[Finding]:
         if change.status == "D" or change.binary:
             continue
         for number, text in change.added:
-            if redact(text) != text:
+            if looks_like_secret(text):
                 findings.append(
                     Finding(
                         "secrets",

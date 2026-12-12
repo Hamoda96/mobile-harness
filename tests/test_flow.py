@@ -1,0 +1,489 @@
+"""End-to-end task flows with scripted agents instead of real CLIs."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from mobile_harness import config
+from mobile_harness.config.schema import DEFAULT_PROJECT, deep_merge
+from mobile_harness.core import flow
+from mobile_harness.core.ledger import Usage
+from mobile_harness.core.locks import pid_alive
+from mobile_harness.core.tasks import Size, State, TaskError, TaskType
+from mobile_harness.paths import ProjectPaths
+from mobile_harness.providers.base import AgentCall, AgentResult, Provider
+from mobile_harness.providers.errors import ErrorKind
+from mobile_harness.providers.schemas import validate_json
+
+from .helpers import TempHomeTestCase, git, make_repo
+
+MAIN = "app/src/main/java/com/x/Main.kt"
+THEME = "app/src/main/java/com/x/Theme.kt"
+
+PLAN = {
+    "status": "plan",
+    "questions": [],
+    "assumptions": ["Only the settings screen changes."],
+    "you_asked": ["A dark mode switch in settings"],
+    "steps": [{"n": 1, "text": "Add the theme flag", "files": [THEME], "acs": [1]}],
+    "acceptance": [{"id": 1, "text": "The switch changes the theme", "evidence": "test"}],
+    "risks": [],
+    "suggested_size": "M",
+    "blocked_reason": None,
+}
+QUESTIONS = {
+    **PLAN,
+    "status": "questions",
+    "questions": ["Which screens need dark mode?"],
+    "you_asked": [],
+    "steps": [],
+    "acceptance": [],
+}
+QA_PASS = {
+    "verdict": "PASS",
+    "summary": "Looks right.",
+    "findings": [],
+    "acceptance": [{"id": 1, "status": "verified", "evidence": "ThemeTest covers it"}],
+}
+QA_FAIL = {
+    "verdict": "FAIL",
+    "summary": "The switch does nothing.",
+    "findings": [
+        {
+            "severity": "major",
+            "file": THEME,
+            "line": 1,
+            "problem": "Nothing reads the flag",
+            "repro": "Open settings and flip the switch",
+            "ac": 1,
+        }
+    ],
+    "acceptance": [{"id": 1, "status": "failed", "evidence": "No code reads the flag"}],
+}
+FAKE_KEY = "AKIA" + "ABCDEFGHIJKLMNOP"  # split so this file does not look like a secret
+
+
+def edit(*changes: tuple[str, str | None], status: str = "done") -> Callable[[Path], dict]:
+    """An implementer turn: write (or delete, with None) files, then report."""
+
+    def apply(root: Path) -> dict[str, Any]:
+        for rel, content in changes:
+            target = root / rel
+            if content is None:
+                target.unlink()
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content, encoding="utf-8")
+        return {
+            "status": status,
+            "summary": "Done.",
+            "files_changed": [rel for rel, _ in changes],
+            "tests_added": [],
+            "could_not": [] if status == "done" else ["the rest"],
+            "notes": [],
+        }
+
+    return apply
+
+
+class Team:
+    """Scripted answers per role, and a record of every call."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.planner: list[dict[str, Any] | AgentResult] = []
+        self.implementer: list[Callable[[Path], dict[str, Any]] | AgentResult] = []
+        self.qa: list[dict[str, Any] | AgentResult] = []
+        self.calls: list[tuple[str, str]] = []
+        self.prompts: dict[str, list[str]] = {"planner": [], "implementer": [], "qa": []}
+
+    def answer(self, provider: str, call: AgentCall) -> AgentResult:
+        self.calls.append((provider, call.role))
+        self.prompts[call.role].append(call.prompt)
+        queue = getattr(self, call.role)
+        if not queue:
+            raise AssertionError(f"no scripted answer left for {call.role}")
+        item = queue.pop(0)
+        if isinstance(item, AgentResult):
+            item.provider = provider
+            return item
+        data = item(self.root) if callable(item) else item
+        problems = validate_json(data, call.schema) if call.schema else []
+        if problems:
+            raise AssertionError(f"scripted {call.role} answer breaks the schema: {problems}")
+        return AgentResult(
+            provider,
+            ok=True,
+            data=data,
+            session_id=f"{provider}-session",
+            usage=Usage(input_tokens=1000, output_tokens=100),
+        )
+
+
+class FakeProvider(Provider):
+    binary = "fake-agent"
+
+    def __init__(self, name: str, vendor: str, team: Team) -> None:
+        self.name = name  # type: ignore[misc]
+        self.vendor = vendor  # type: ignore[misc]
+        self.team = team
+
+    def executable(self) -> str | None:
+        return "fake-agent"
+
+    def command(self, call: AgentCall, exe: str) -> tuple[list[str], str | None]:
+        raise NotImplementedError
+
+    def parse(self, call: AgentCall, result: Any) -> AgentResult:
+        raise NotImplementedError
+
+    def run(self, call: AgentCall) -> AgentResult:
+        return self.team.answer(self.name, call)
+
+
+class FlowTestCase(TempHomeTestCase):
+    project_cfg: dict[str, Any] = {}
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.root = make_repo(self.tmp / "app")
+        git(self.root, "config", "user.email", "test@example.com")
+        git(self.root, "config", "user.name", "Test")
+        (self.root / MAIN).parent.mkdir(parents=True)
+        (self.root / MAIN).write_text("fun main() {}\n", encoding="utf-8")
+        (self.root / "README.md").write_text("# App\n", encoding="utf-8")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "init")
+        paths = ProjectPaths(self.root).ensure()
+        config.save_project(deep_merge(DEFAULT_PROJECT, self.project_cfg), paths)
+        self.team = Team(self.root)
+        self.registry = {
+            "claude": FakeProvider("claude", "anthropic", self.team),
+            "codex": FakeProvider("codex", "openai", self.team),
+            "agy": FakeProvider("agy", "google", self.team),
+        }
+
+    def harness(self) -> flow.Harness:
+        return flow.Harness.open(self.root, registry=self.registry)
+
+    def start(self, size: Size = Size.S, kind: TaskType = TaskType.FEATURE, **kw: Any) -> None:
+        result = flow.start_task(self.harness(), "Dark mode", "Add dark mode", kind, size, **kw)
+        self.assertTrue(result.ok, result.message)
+
+    def state(self) -> State:
+        return self.harness().store.require_active().state
+
+    def roles(self) -> list[str]:
+        return [role for _, role in self.team.calls]
+
+
+class SmallTaskTests(FlowTestCase):
+    def test_small_task_reaches_review_and_closes(self) -> None:
+        self.start()
+        self.team.implementer.append(edit(("README.md", "# My app\n")))
+        result = flow.run_pipeline(self.harness())
+        self.assertTrue(result.ok, result.message)
+        h = self.harness()
+        task = h.store.require_active()
+        self.assertEqual(task.state, State.REVIEW_READY)
+        self.assertEqual(task.agent_files, ["README.md"])
+        self.assertEqual(self.team.calls, [("agy", "implementer")])
+        self.assertIn("task report", result.message)
+        self.assertTrue(flow.review_report(h).ok)
+        refused = flow.close(h)
+        self.assertFalse(refused.ok)
+        self.assertIn("tested", refused.message)
+        flow.tested(h, "user")
+        closed = flow.close(h)
+        self.assertTrue(closed.ok, closed.message)
+        self.assertIsNone(h.store.active())
+        self.assertIn("Dark mode", h.paths.history.read_text(encoding="utf-8"))
+        self.assertIn("device test: user", h.paths.history.read_text(encoding="utf-8"))
+
+    def test_failed_checks_go_back_to_the_implementer(self) -> None:
+        self.start()
+        self.team.implementer.append(edit(("config.txt", f"key={FAKE_KEY}\n")))
+        self.team.implementer.append(edit(("config.txt", "key=from-local-config\n")))
+        result = flow.run_pipeline(self.harness())
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.roles(), ["implementer", "implementer"])
+        self.assertIn("[secrets]", self.team.prompts["implementer"][1])
+        task = self.harness().store.require_active()
+        self.assertEqual(task.state, State.REVIEW_READY)
+        self.assertEqual(task.counters["build_fix_attempts"], 1)
+
+    def test_checks_that_keep_failing_stop_then_a_waiver_and_retry_finish(self) -> None:
+        self.start()
+        for _ in range(4):
+            self.team.implementer.append(edit(("config.txt", f"key={FAKE_KEY}\n")))
+        result = flow.run_pipeline(self.harness())
+        self.assertFalse(result.ok)
+        self.assertIn("still fail after 3 fixes", result.message)
+        h = self.harness()
+        task = h.store.require_active()
+        self.assertEqual((task.state, task.blocked_from), (State.BLOCKED, State.CHECKING))
+        [finding] = [f for f in h.load_json(task, "findings.json") if f["detector"] == "secrets"]
+        self.assertTrue(
+            flow.waive(h, f"secrets:{finding['file']}:{finding['line']}", "test key").ok
+        )
+        self.assertTrue(flow.retry(h).ok)
+        self.assertEqual(self.state(), State.CHECKING)
+        result = flow.run_pipeline(self.harness())
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.state(), State.REVIEW_READY)
+        self.assertEqual(self.roles().count("implementer"), 4, "the retry needed no new code")
+
+    def test_dirty_tree_needs_a_decision_and_rollback_keeps_the_users_work(self) -> None:
+        (self.root / "README.md").write_text("# App, edited by me\n", encoding="utf-8")
+        h = self.harness()
+        asked = flow.start_task(h, "Fix", "Fix it", TaskType.BUGFIX, Size.S)
+        self.assertFalse(asked.ok)
+        self.assertEqual(asked.data["dirty"], ["README.md"])
+        self.assertIsNone(h.store.active(), "nothing starts until the user decides")
+        self.start(on_dirty="continue")
+        self.team.implementer.append(
+            edit((MAIN, "fun main() { println() }\n"), ("app/src/main/java/com/x/New.kt", "x\n"))
+        )
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        preview = flow.rollback(self.harness(), dry_run=True)
+        self.assertIn("Would restore 1 file(s) and would delete 1 new file(s)", preview.message)
+        self.assertEqual(self.state(), State.REVIEW_READY, "a dry run changes nothing")
+        done = flow.rollback(self.harness())
+        self.assertTrue(done.ok, done.message)
+        self.assertEqual((self.root / MAIN).read_text(encoding="utf-8"), "fun main() {}\n")
+        self.assertFalse((self.root / "app/src/main/java/com/x/New.kt").exists())
+        self.assertEqual(
+            (self.root / "README.md").read_text(encoding="utf-8"), "# App, edited by me\n"
+        )
+        self.assertIsNone(self.harness().store.active())
+
+    def test_commit_follows_the_policy_and_takes_only_the_agents_files(self) -> None:
+        (self.root / "README.md").write_text("# App, edited by me\n", encoding="utf-8")
+        self.start(on_dirty="continue")
+        self.team.implementer.append(edit((MAIN, "fun main() { println() }\n")))
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        h = self.harness()
+        flow.tested(h, "user")
+        refused = flow.close(h, commit_message="Print on start")
+        self.assertFalse(refused.ok)
+        self.assertIn("on their responsibility", refused.message)
+        closed = flow.close(h, commit_message="Print on start", on_my_responsibility=True)
+        self.assertTrue(closed.ok, closed.message)
+        self.assertIn("Committed", closed.message)
+        self.assertEqual(git(self.root, "show", "--name-only", "--format=", "HEAD"), MAIN)
+        self.assertIn("README.md", git(self.root, "status", "--porcelain"))
+        [task] = h.store.finished()
+        self.assertEqual(
+            [d["what"] for d in task.decisions],
+            ["continue_on_top", "device_test", "commit_override", "commit"],
+        )
+
+    def test_an_agent_error_stops_the_task_and_retry_resumes_it(self) -> None:
+        self.start()
+        self.team.implementer.append(
+            AgentResult("x", ok=False, error=ErrorKind.UNKNOWN, error_message="crashed")
+        )
+        result = flow.run_pipeline(self.harness())
+        self.assertFalse(result.ok)
+        self.assertIn("No provider could run this step", result.message)
+        self.assertEqual(self.state(), State.BLOCKED)
+        status = flow.status(self.harness())
+        self.assertIn("task retry", status.message)
+        self.assertTrue(flow.retry(self.harness()).ok)
+        self.team.implementer.append(edit(("README.md", "# My app\n")))
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        self.assertIn(flow.CONTINUE_NOTE, self.team.prompts["implementer"][-1])
+
+
+class MediumTaskTests(FlowTestCase):
+    def plan_and_approve(self) -> None:
+        self.start(Size.M)
+        self.team.planner.append(PLAN)
+        result = flow.run_pipeline(self.harness())
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.state(), State.PLAN_READY)
+        self.assertTrue(flow.approve_plan(self.harness()).ok)
+
+    def test_questions_plan_approval_and_cross_vendor_review(self) -> None:
+        self.start(Size.M)
+        self.team.planner.append(QUESTIONS)
+        result = flow.run_pipeline(self.harness())
+        self.assertIn("Which screens need dark mode?", result.message)
+        self.assertEqual(self.state(), State.AWAITING_ANSWERS)
+        self.assertFalse(flow.approve_plan(self.harness()).ok, "no plan to approve yet")
+        self.assertTrue(flow.answer(self.harness(), "Only settings").ok)
+        self.team.planner.append(PLAN)
+        result = flow.run_pipeline(self.harness())
+        self.assertEqual(self.state(), State.PLAN_READY)
+        self.assertIn("Only settings", self.team.prompts["planner"][-1])
+        self.assertIn("The switch changes the theme", result.message)
+        self.assertIn("task show plan", result.message)
+        with self.assertRaises(TaskError):
+            flow.implement_step(self.harness())
+        self.assertTrue(flow.approve_plan(self.harness()).ok)
+        self.team.implementer.append(edit((THEME, "val dark = true\n")))
+        self.team.qa.append(QA_PASS)
+        result = flow.run_pipeline(self.harness())
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.state(), State.REVIEW_READY)
+        self.assertEqual(
+            self.team.calls,
+            [
+                ("claude", "planner"),
+                ("claude", "planner"),
+                ("agy", "implementer"),
+                ("codex", "qa"),
+            ],
+        )
+        self.assertIn(THEME, self.team.prompts["qa"][0])
+        self.assertNotIn("Add dark mode", self.team.prompts["qa"][0], "QA is blind to the chat")
+        task = self.harness().store.require_active()
+        self.assertFalse(task.latest_receipt("qa")["same_vendor"])
+        report = flow.review_report(self.harness()).message
+        self.assertIn("AC1", report)
+
+    def test_plan_gaps_are_sent_back_once(self) -> None:
+        self.start(Size.M)
+        gap = {
+            **PLAN,
+            "acceptance": [*PLAN["acceptance"], {"id": 2, "text": "x", "evidence": "test"}],
+        }
+        self.team.planner += [gap, PLAN]
+        flow.run_pipeline(self.harness())
+        self.assertEqual(self.state(), State.PLAN_READY)
+        self.assertIn("AC2 is not covered", self.team.prompts["planner"][1])
+        task = self.harness().store.require_active()
+        self.assertEqual(task.latest_receipt("plan_check")["status"], "PASS")
+
+    def test_qa_failures_loop_then_stop_and_the_user_can_waive(self) -> None:
+        self.plan_and_approve()
+        for n in range(3):
+            self.team.implementer.append(edit((THEME, f"val dark = {n}\n")))
+            self.team.qa.append(QA_FAIL)
+        result = flow.run_pipeline(self.harness())
+        self.assertFalse(result.ok)
+        self.assertIn("QA failed 3 times", result.message)
+        self.assertEqual(self.roles()[1:], ["implementer", "qa"] * 3)
+        self.assertIn("Nothing reads the flag", self.team.prompts["implementer"][1])
+        h = self.harness()
+        self.assertEqual(h.store.require_active().blocked_from, State.QA_FAILED)
+        self.assertTrue(flow.waive(h, "qa", "Known issue, we fix it next sprint").ok)
+        self.assertEqual(self.state(), State.REVIEW_READY)
+        flow.tested(self.harness(), "not_tested")
+        self.assertTrue(flow.close(self.harness()).ok)
+
+    def test_budget_stop_add_budget_and_retry(self) -> None:
+        h = self.harness()
+        cfg = config.load_project(h.paths)
+        cfg["budget"] = {"M": 1}
+        config.save_project(cfg, h.paths)
+        self.plan_and_approve()
+        result = flow.run_pipeline(self.harness())
+        self.assertFalse(result.ok)
+        self.assertIn("budget", result.message)
+        self.assertEqual(self.state(), State.BLOCKED)
+        self.assertTrue(flow.add_budget(self.harness(), 100_000).ok)
+        self.assertTrue(flow.retry(self.harness()).ok)
+        self.team.implementer.append(edit((THEME, "val dark = true\n")))
+        self.team.qa.append(QA_PASS)
+        result = flow.run_pipeline(self.harness())
+        self.assertTrue(result.ok, result.message)
+
+    def test_change_request_after_review_goes_back_to_the_team(self) -> None:
+        self.plan_and_approve()
+        self.team.implementer.append(edit((THEME, "val dark = true\n")))
+        self.team.qa.append(QA_PASS)
+        flow.run_pipeline(self.harness())
+        self.assertTrue(flow.request_change(self.harness(), "Make it follow the system").ok)
+        self.team.implementer.append(edit((THEME, "val dark = isSystemDark()\n")))
+        self.team.qa.append(QA_PASS)
+        result = flow.run_pipeline(self.harness())
+        self.assertTrue(result.ok, result.message)
+        self.assertIn("Make it follow the system", self.team.prompts["implementer"][-1])
+        self.assertEqual(self.roles()[-2:], ["implementer", "qa"], "the change is reviewed too")
+
+    def test_review_task_reviews_local_changes_without_editing(self) -> None:
+        h = self.harness()
+        nothing = flow.start_task(h, "Review", "Review", TaskType.REVIEW, Size.S)
+        self.assertFalse(nothing.ok)
+        self.assertIn("Nothing to review", nothing.message)
+        (self.root / MAIN).write_text("fun main() { crash() }\n", encoding="utf-8")
+        self.start(kind=TaskType.REVIEW)
+        self.team.qa.append(QA_FAIL)
+        result = flow.run_pipeline(self.harness())
+        self.assertEqual(self.state(), State.REVIEW_READY, "a review ends with its findings")
+        self.assertIn("FAIL", result.message)
+        self.assertIn("crash()", self.team.prompts["qa"][0])
+        self.assertEqual(self.roles(), ["qa"])
+        self.assertTrue(flow.close(self.harness()).ok, "a review needs no device test")
+
+
+class RunnerTests(FlowTestCase):
+    def test_status_hints(self) -> None:
+        self.start(Size.M)
+        self.assertIn("task run --background", flow.status(self.harness()).message)
+        self.team.planner.append(PLAN)
+        flow.run_pipeline(self.harness())
+        self.assertIn("approve", flow.status(self.harness()).message)
+
+    def test_one_runner_at_a_time_and_cancel_stops_it(self) -> None:
+        self.start()
+        h = self.harness()
+        task = h.store.require_active()
+        options: dict[str, Any] = {}
+        if sys.platform == "win32":
+            options["creationflags"] = 0x00000200  # a new process group
+        else:
+            options["start_new_session"] = True
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], **options)
+        reaper = threading.Thread(target=child.wait, daemon=True)
+        reaper.start()
+        try:
+            flow.runner_file(h, task).write_text(json.dumps({"pid": child.pid}))
+            self.assertTrue(flow.runner_alive(h, task))
+            self.assertFalse(flow.claim_runner(h, task))
+            self.assertIn("already working", flow.run_pipeline(h).message)
+            self.assertIn("the team is working", flow.status(h).message)
+            self.assertTrue(flow.cancel(h).ok)
+            reaper.join(timeout=15)
+            deadline = time.monotonic() + 10
+            while pid_alive(child.pid) and time.monotonic() < deadline:
+                time.sleep(0.2)
+            self.assertFalse(pid_alive(child.pid))
+            self.assertIsNone(h.store.active())
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+
+    def test_a_dead_runner_is_reported(self) -> None:
+        self.start()
+        h = self.harness()
+        task = h.store.require_active()
+        h.move(task, State.IMPLEMENTING)
+        flow.runner_file(h, task).write_text(json.dumps({"pid": 999_999_999}))
+        message = flow.status(h).message
+        self.assertIn("stopped before it finished", message)
+        self.assertTrue(flow.claim_runner(h, task), "a dead runner's claim can be taken")
+        flow.release_runner(h, task)
+        self.assertFalse(flow.runner_file(h, task).exists())
+
+
+class PlanCheckTests(FlowTestCase):
+    def test_plan_problems(self) -> None:
+        self.assertEqual(flow.plan_problems(PLAN), [])
+        broken = {**PLAN, "steps": [{"n": 1, "text": "x", "files": [], "acs": [7]}]}
+        problems = flow.plan_problems(broken)
+        self.assertIn("Step 1 points to unknown criteria [7].", problems)
+        self.assertIn("AC1 is not covered by any step.", problems)
+        self.assertIn(
+            "you_asked is empty: restate the user's request as bullets.",
+            flow.plan_problems({**PLAN, "you_asked": []}),
+        )
