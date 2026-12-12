@@ -19,7 +19,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import architecture, config, conventions, proc
+from .. import architecture, config, conventions, proc, skills
 from ..config.schema import DEFAULT_DONE, ROLES, VENDOR
 from ..debuglog import DebugLog
 from ..detectors import Finding, Severity, run_all
@@ -202,8 +202,9 @@ class Harness:
         configured = self.cfg.get("project", {}).get("platforms") or []
         return list(configured) or detect(self.root).platforms
 
-    def project_rules(self) -> str:
-        """The project's rules, then the chosen architecture (the rules win on conflict)."""
+    def project_rules(self, role: str = "") -> str:
+        """The project's rules, then the chosen architecture (the rules win on conflict),
+        then the installed skills that help this role."""
         rules = (
             self.paths.rules.read_text(encoding="utf-8").strip()
             if self.paths.rules.exists()
@@ -215,7 +216,7 @@ class Harness:
                 "\n\n## Architecture for new code (the rules above win if they conflict)"
                 f"\n\n{shape}"
             )
-        return rules
+        return rules + (skills.role_note(self.root, role) if role else "")
 
     def architecture(self) -> str:
         return architecture.rules_text(self.cfg, self.platforms())
@@ -396,7 +397,7 @@ def plan_step(h: Harness) -> StepResult:
         platforms=", ".join(h.platforms()) or "mobile",
         request=task.request,
         understanding=h.understanding(),
-        rules=h.project_rules(),
+        rules=h.project_rules("planner"),
         answers=h.read_text(task, "answers.md") or "(none)",
         round=task.counters["question_rounds"] + 1,
         max_rounds=h.limits.question_rounds,
@@ -517,7 +518,7 @@ def implement_step(h: Harness, fix: list[str] | None = None) -> StepResult:
         "implementer",
         platforms=", ".join(h.platforms()) or "mobile",
         plan=_plan_text(h, task),
-        rules=h.project_rules(),
+        rules=h.project_rules("implementer"),
         fix_section=fix_section,
     )
     before = snapshot.write_tree(h.root)
@@ -788,8 +789,11 @@ def qa_step(h: Harness) -> StepResult:
             for f in findings
         )
         or "None.",
-        architecture=h.architecture()
-        or "Not chosen for this project: new code should follow the nearest existing code.",
+        architecture=(
+            h.architecture()
+            or "Not chosen for this project: new code should follow the nearest existing code."
+        )
+        + skills.role_note(h.root, "qa"),
         diff=_diff_for_review(h, task, tree),
     )
     outcome = h.run_agent(task, "qa", prompt, author_vendor=VENDOR.get(author or ""))

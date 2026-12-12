@@ -84,6 +84,14 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - When shared Kotlin code that reaches Apple targets changes and the Xcode app builds the
   shared framework, the iOS checks build the app too.
 - Doctor lists the shared modules and their targets, and says what needs a Mac.
+- Agent skills: a catalog of official and well-known skills for Android, iOS and Kotlin
+  Multiplatform (Google's android/skills, JetBrains' Kotlin skills, Paul Hudson's Swift
+  skills), each pinned to a reviewed commit and content hash. Setup offers the ones that fit
+  the project; `mobile-harness skills` lists, adds, updates, removes and checks them. They
+  are installed with the pinned skills CLI with telemetry off, hash-checked, reviewed for
+  hidden text, and kept out of git on your computer.
+- Each role's prompt names the installed skills that help it; AGENTS.md says skills never
+  outrank the team rules.
 
 ### Changed
 - SwiftUI's `Text("...")` is no longer reported as hardcoded text: it is localized by
@@ -95,6 +103,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
   iOS simulator too.
 - A KMP module whose targets are unknown is compiled with `compileCommonMainKotlinMetadata`.
 - The Gradle checks and their doctor lines also run in KMP projects without an Android app.
+- The guard blocks agent edits to installed skills and `skills-lock.json`, and asks before
+  `mobile-harness skills add|update|remove`, `android skills`, and changes to a CLI's
+  plugins or MCP servers.
 
 ### Fixed
 - The agy guard is installed where Antigravity reads global hooks

@@ -6,7 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .. import architecture, coexist, config
+from .. import architecture, coexist, config, skills
 from ..architecture import Report
 from ..config.schema import (
     DEFAULT_DONE,
@@ -29,6 +29,7 @@ from ..providers import REGISTRY
 from ..providers import models as provider_models
 from ..rules import generator
 from ..scan import scan
+from ..skills import install as skills_install
 from ..sources import Sources
 from .prompts import Prompter
 
@@ -334,6 +335,30 @@ def _device(p: Prompter, cfg: dict[str, Any], *, android: bool, ios: bool) -> No
     )
 
 
+def _skills(p: Prompter, root: Path, cfg: dict[str, Any]) -> None:
+    """Offer the official skills that fit the project: reviewed, pinned and checked."""
+    found = skills.plan(root, cfg["project"]["platforms"])
+    if not found.missing:
+        return
+    p.say("Official agent skills fit this project (each pinned to a reviewed version):")
+    for skill in found.missing:
+        p.say(f"  - {skill.label}: {skill.about}")
+    later = "Later: mobile-harness skills add --recommended"
+    problem = skills_install.node_problem()
+    if problem:
+        p.say(f"Skipped: {problem}. {later}")
+        return
+    if not p.confirm("Install them for this project's agent CLIs? (telemetry off)", True):
+        p.say(later)
+        return
+    providers = cfg.get("privacy", {}).get("allowed_providers", list(PROVIDERS))
+    outcome = skills_install.add(root, found.missing, providers)
+    if outcome.installed:
+        p.say(f"Installed and checked: {', '.join(outcome.installed)}")
+    for name, why in outcome.failed.items():
+        p.say(f"Not installed: {name}, {why}")
+
+
 def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
     paths = ProjectPaths(root)
     existing = config.load_project(paths) if paths.config.exists() else {}
@@ -415,6 +440,7 @@ def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
     p.say("Scanning the project...")
     scan(root, cfg)
     p.say(f"Wrote {paths.understanding}")
+    _skills(p, root, cfg)
     if p.confirm("Add the Lead's instructions to AGENTS.md and CLAUDE.md?", True):
         merged = config.effective(global_cfg, cfg)
         for change in generator.sync_project(root, merged):

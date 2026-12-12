@@ -21,7 +21,7 @@ from .config import toml_io
 from .config.schema import PROVIDERS, ROLES
 from .core import flow
 from .core.approvals import Approvals
-from .core.tasks import VERIFIED_BY, Size, TaskError, TaskType
+from .core.tasks import VERIFIED_BY, Size, TaskError, TaskStore, TaskType
 from .paths import ProjectPaths, find_project_root
 
 EXIT_OK, EXIT_FAIL = 0, 1
@@ -285,6 +285,104 @@ def cmd_models(args: argparse.Namespace) -> int:
         "Change a default: mobile-harness config set models.<provider>.<role>.<S|M|L> <model>"
     )
     return EXIT_OK
+
+
+def cmd_skills(args: argparse.Namespace) -> int:
+    from . import skills
+    from .rules import generator
+    from .skills import install
+
+    root = find_project_root()
+    if root is None:
+        print("Run this inside your app's git repository.")
+        return EXIT_FAIL
+    paths = ProjectPaths(root)
+    project_cfg = config.load_project(paths) if paths.config.exists() else {}
+    cfg = config.effective(config.load_global(), project_cfg)
+    platforms = skills.platform_list(cfg, root)
+    action = args.skills_action
+    if action == "list":
+        print("\n".join(skills.describe(root, platforms)))
+        return EXIT_OK
+    if action == "check":
+        lines = skills.doctor_lines(root, platforms)
+        for ok, detail, fix in lines:
+            mark = {True: "✓", False: "✗", None: "⚠"}[ok]
+            print(f"{mark} {detail}" + (f"\n    fix: {fix}" if fix and ok is not True else ""))
+        if not lines:
+            print("No skills installed.")
+        return EXIT_FAIL if any(ok is False for ok, _, _ in lines) else EXIT_OK
+    found = skills.plan(root, platforms)
+    if action == "remove":
+        names = args.names or []
+        known = {i.name for i in found.installed}
+        unknown = [n for n in names if n not in known]
+        if not names or unknown:
+            print(f"Not installed: {', '.join(unknown)}" if unknown else "Name the skills.")
+            return EXIT_FAIL
+        chosen: list[skills.Skill] = []
+    elif action == "update":
+        chosen = [i.skill for i in found.installed if i.update and i.skill is not None]
+        if not chosen:
+            print("Every catalog skill is at its reviewed version.")
+            return EXIT_OK
+    else:
+        names = args.names or []
+        if args.recommended:
+            names += [s.name for s in found.missing]
+        if not names:
+            print("Name the skills, or use --recommended. See: mobile-harness skills list")
+            return EXIT_FAIL
+        unknown = [n for n in names if n not in skills.BY_NAME]
+        if unknown:
+            print(
+                f"Not in the catalog: {', '.join(unknown)}. mobile-harness installs only "
+                "reviewed skills; see: mobile-harness skills list"
+            )
+            return EXIT_FAIL
+        chosen = [skills.BY_NAME[n] for n in dict.fromkeys(names)]
+    store = TaskStore(paths) if paths.config.exists() else None
+    if store is not None and store.active() is not None:
+        print("A task is open. Finish or close it first, so its changes stay apart.")
+        return EXIT_FAIL
+    if action == "remove":
+        print(f"Remove {', '.join(args.names)} from every agent CLI in this project.")
+    for skill in chosen:
+        print("\n".join(skills.preview(root, skill)))
+        current = next((i for i in found.installed if i.name == skill.name), None)
+        if action == "update" and current is not None:
+            old = str(current.entry.get("commit") or "")
+            print(f"  changes: {skill.source.url}/compare/{old}...{skill.source.commit}")
+    if not args.yes:
+        if not sys.stdin.isatty():
+            print("\nNothing changed. Add --yes to go ahead.")
+            return EXIT_FAIL
+        if input("\nGo ahead? [y/N] ").strip().lower() not in ("y", "yes"):
+            print("Nothing changed.")
+            return EXIT_OK
+    if action == "remove":
+        left = install.remove(root, args.names)
+        print(f"Could not remove: {', '.join(left)}" if left else "Removed.")
+        if paths.config.exists():
+            generator.sync_project(root, cfg)
+        return EXIT_FAIL if left else EXIT_OK
+    problem = install.node_problem()
+    if problem:
+        print(f"Cannot install: {problem}.")
+        return EXIT_FAIL
+    providers = cfg.get("privacy", {}).get("allowed_providers", list(PROVIDERS))
+    outcome = install.add(root, chosen, providers)
+    for name in outcome.installed:
+        notes = outcome.reviews[name].lines()
+        print(f"✓ {name}: installed and checked ({notes[0]})")
+        print("".join(f"    {line}\n" for line in notes[1:]), end="")
+    for name, why in outcome.failed.items():
+        print(f"✗ {name}: not installed, {why}")
+    if not install.shared(root) and outcome.installed:
+        print("The skills stay on this computer (hidden from git in .git/info/exclude).")
+    if paths.config.exists():
+        generator.sync_project(root, cfg)  # AGENTS.md says skills never outrank the rules
+    return EXIT_OK if outcome.ok else EXIT_FAIL
 
 
 def cmd_check(args: argparse.Namespace) -> int:
@@ -592,6 +690,21 @@ def build_parser() -> argparse.ArgumentParser:
     models = sub.add_parser("models", help="the models each role uses, and the allowed list")
     models.add_argument("models_action", nargs="?", choices=["show", "refresh"], default="show")
     models.set_defaults(func=cmd_models)
+    skills_cmd = sub.add_parser(
+        "skills", help="official agent skills for this project: reviewed, pinned and checked"
+    )
+    skills_cmd.add_argument(
+        "skills_action",
+        nargs="?",
+        choices=["list", "add", "update", "remove", "check"],
+        default="list",
+    )
+    skills_cmd.add_argument("names", nargs="*", help="skill names, as `skills list` shows them")
+    skills_cmd.add_argument(
+        "--recommended", action="store_true", help="add: the skills that fit this project"
+    )
+    skills_cmd.add_argument("--yes", action="store_true", help="do not ask before changing")
+    skills_cmd.set_defaults(func=cmd_skills)
     check = sub.add_parser("check", help="run the zero-token checks on the current changes")
     check.add_argument("--detectors-only", action="store_true", help="skip the build")
     check.add_argument("--json", action="store_true")

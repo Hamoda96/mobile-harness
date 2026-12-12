@@ -33,6 +33,9 @@ GUARD_FILES = (
     ".gemini/**",
     ".mcp.json",
     ".agents/mcp_config.json",
+    ".agents/skills/**",
+    ".claude/skills/**",
+    "skills-lock.json",
 )
 
 # Secrets that live outside the project, relative to the home folder.
@@ -366,6 +369,16 @@ class Policy:
             return _ask("Agents use simulators only when you ask.", "command", raw)
         if program in DEVICE_TOOLS:
             return _ask("Agents use devices only when you ask.", "command", raw)
+        if program == "android" and lowered[:1] == ["skills"] and lowered[1:2] != ["list"]:
+            return _ask("Installing agent skills needs your approval.", "command", raw)
+        if (
+            program in ("claude", "codex", "agy", "gemini")
+            and lowered[:1] in (["plugin"], ["plugins"], ["mcp"], ["extensions"])
+            and set(lowered[1:3]) & {"add", "install", "remove", "uninstall", "enable", "update"}
+        ):
+            return _ask(
+                "Changing an agent CLI's plugins or tools needs your approval.", "command", raw
+            )
         return ALLOW
 
     def _harness(self, args: list[str]) -> Decision:
@@ -392,6 +405,8 @@ class Policy:
             needs = needs and not (action == "rollback" and "--dry-run" in args)
             if needs:
                 return _ask(HARNESS_ASK[action], "command", raw)
+        if sub == "skills" and action in ("add", "update", "remove"):
+            return _ask("Installing or removing agent skills needs your approval.", "command", raw)
         if (sub, action) in (("config", "set"), ("rules", "add")):
             return _ask(
                 "Changing the project's settings or rules needs your approval.", "command", raw

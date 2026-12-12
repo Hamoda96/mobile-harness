@@ -91,9 +91,18 @@ A pull request from someone else is reviewed from its diff only
 Agent CLIs can run a project's hooks and MCP servers when they open it, so untrusted
 code is never opened as a project.
 
+## Skills are untrusted code
+
+Agent skills run with an agent's full permissions. mobile-harness installs only skills
+from its catalog, each pinned to a reviewed commit and hash; anything else is removed.
+Hidden characters or instructions to deceive you block a skill, and agents can neither
+install nor edit skills. See [skills.md](skills.md).
+
 ## Privacy
 
-- mobile-harness has no telemetry and makes no network calls of its own.
+- mobile-harness has no telemetry and makes no network calls of its own. The only
+  downloads are the skills you approve (the skills installer from npm, the skills from
+  GitHub), with the installer's telemetry turned off.
 - Each project can limit which vendors may see its code (`privacy.allowed_providers`).
 - Next to another agent harness, the guard and the other harness's hooks both run. See
   [coexistence.md](coexistence.md).
