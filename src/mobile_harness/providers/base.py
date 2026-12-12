@@ -92,6 +92,10 @@ class Provider(ABC):
         """Flags this adapter relies on, by subcommand ('' for the top level)."""
         return {}
 
+    def precheck(self, call: AgentCall) -> AgentResult | None:
+        """A failed result when the run cannot work (a used-up quota), without running it."""
+        return None
+
     def run(self, call: AgentCall) -> AgentResult:
         exe = self.executable()
         if exe is None:

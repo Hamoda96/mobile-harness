@@ -57,3 +57,30 @@ class Prompter:
             if picked and not unknown:
                 return picked
             self.say(f"Use only: {', '.join(options)}.")
+
+    def pick_many(self, question: str, options: Sequence[str], default: Sequence[str]) -> list[str]:
+        """Several of the options, by number or name, comma-separated."""
+        self.say(question)
+        for index, option in enumerate(options, start=1):
+            marker = " (on)" if option in default else ""
+            self.say(f"  {index}. {option}{marker}")
+        while True:
+            answer = self._ask(
+                "Numbers or names, comma-separated, or 'all' (Enter keeps the ones marked on): "
+            ).strip()
+            if not answer:
+                return [option for option in options if option in default]
+            if answer.lower() == "all":
+                return list(options)
+            picked: list[str] = []
+            unknown: list[str] = []
+            for part in (part.strip() for part in answer.split(",")):
+                if part.isdigit() and 1 <= int(part) <= len(options):
+                    picked.append(options[int(part) - 1])
+                elif part in options:
+                    picked.append(part)
+                elif part:
+                    unknown.append(part)
+            if picked and not unknown:
+                return list(dict.fromkeys(picked))
+            self.say("Please use the numbers or names above.")

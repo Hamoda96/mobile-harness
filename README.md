@@ -43,7 +43,8 @@ review, or the Arabic layout breaks.
 | 📱 **Mobile-aware detectors** | Missing database migrations, new permissions, privacy manifest changes, SDK level changes, duplicate libraries, hardcoded strings and RTL issues. |
 | 🧾 **Evidence-first QA** | Every acceptance criterion gets a test, a screenshot, a log or a check. The report shows what was verified ✓ and what was not ⚠. |
 | 🔐 **Safety guard on every agent** | Native hooks in all three CLIs: no reading secrets, no store uploads, no pushes and no destructive commands without your one-time approval. |
-| ⛽ **Quota-aware fallback** | When a vendor hits its limit, the role moves to the next vendor you allowed, and resumes from the task file. |
+| ⛽ **Quota-aware fallback** | When a vendor hits its limit, the role moves to the next vendor you allowed, and resumes from the task file. Antigravity's quota is checked before each run, so no turn is wasted. |
+| 🎛️ **Models you control** | Defaults per role and task size, and an allowed list. The Lead may switch a model for one task only from your list, and says why. |
 | 🏛️ **Architecture-aware** | Detects how your app is built (MVVM or MVI, TCA, Bloc, Riverpod, Redux…), asks once which architecture new code follows, and gives every agent the same rules from official guidance. Legacy code keeps its existing style. |
 | 📏 **Rules that stick** | When you correct the team, the lead proposes one short project rule. Once you agree, every agent follows it in every task. |
 

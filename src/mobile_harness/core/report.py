@@ -6,7 +6,7 @@ from typing import Any
 
 from ..detectors.base import Finding, Severity
 from .ledger import Usage
-from .tasks import Task
+from .tasks import Task, TaskType
 
 ICON = {"verified": "✓", "unverified": "⚠", "failed": "✗"}
 
@@ -78,15 +78,30 @@ def review_pack(
     if plan_data and plan_data.get("you_asked"):
         lines += ["You asked:"] + [f"- {item}" for item in plan_data["you_asked"]] + [""]
     lines += ["What changed:", diff_stat.strip() or "(no file changes)", ""]
+    if task.user_files:
+        shown = ", ".join(task.user_files[:8]) + (" ..." if len(task.user_files) > 8 else "")
+        lines += [f"Your own edits in this task (checked and reviewed too): {shown}", ""]
     checks = task.latest_receipt("checks")
     if checks:
         fresh = "" if checks["tree"] == current_tree else " (files changed after this run)"
         lines.append(f"Checks: {checks['status']}{fresh}")
     qa = task.latest_receipt("qa")
+    changed_after = False
     if qa:
-        fresh = "" if qa["tree"] == current_tree else " (files changed after this review)"
+        changed_after = qa["tree"] != current_tree
+        fresh = " (files changed after this review)" if changed_after else ""
         same = " Same vendor as the author: weaker review." if qa.get("same_vendor") else ""
         lines.append(f"QA ({qa.get('provider', '?')}): {qa['status']}{fresh}.{same}")
+    elif checks and checks["tree"] != current_tree:
+        changed_after = True
+    chosen = [d for d in task.decisions if d["what"] == "model" and d.get("model") != "default"]
+    if chosen:
+        lines.append(
+            "Models chosen for this task: "
+            + "; ".join(
+                f"{d['role']} {d['provider']} {d['model']} ({d['reason']})" for d in chosen[-3:]
+            )
+        )
     if qa_data:
         criteria = {a["id"]: a for a in qa_data.get("acceptance", [])}
         if plan_data and plan_data.get("acceptance"):
@@ -126,6 +141,12 @@ def review_pack(
         ]
     if commit_message:
         lines += ["", f"Suggested commit message (the project's style): {commit_message}"]
+    if changed_after and task.type != TaskType.REVIEW:
+        lines += [
+            "",
+            "Files changed after the checks or the review. To check and review them too: "
+            "`mobile-harness task include-edits`. Or close it as it is.",
+        ]
     lines += [
         "",
         "Next: the user decides: close (optionally with a commit), push, request a "

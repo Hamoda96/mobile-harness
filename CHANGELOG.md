@@ -37,6 +37,17 @@ and the project uses [Semantic Versioning](https://semver.org/).
   architecture notes, the library stack, design system, code generation, the database and
   its migrations, and the project's commit, branch and pull request conventions.
 - The review pack suggests a commit message in the project's own style.
+- Models: setup reads what each CLI offers (Claude aliases, `codex debug models`,
+  `agy models`), sets defaults per role and size, and an allowed list per provider. The
+  Lead may pick a model for one task from that list with a reason
+  (`mobile-harness task model`); a model outside it needs the user's approval.
+  `mobile-harness models [refresh]` shows them.
+- Antigravity's quota is checked with `agy usage --json` before each agy run; a used-up
+  model group moves the role to the next provider without a wasted turn. Doctor shows it.
+- Edits outside the team are noticed before each step. The user keeps them in the task
+  (`mobile-harness task include-edits`: checked, reviewed, committed, never rolled back)
+  or undoes them.
+- The Lead sees a short reminder of its rules each time it is about to talk to the user.
 
 ### Fixed
 - The agy guard is installed where Antigravity reads global hooks

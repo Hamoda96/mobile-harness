@@ -383,6 +383,10 @@ class Policy:
         raw = " ".join(["mobile-harness", *args])
         if "--on-my-responsibility" in args:
             return _ask("This overrides a project rule on your responsibility.", "command", raw)
+        if sub == "task" and action == "model" and "--user-choice" in args:
+            return _ask(
+                "Using a model outside your allowed list needs your approval.", "command", raw
+            )
         if sub == "task" and action in HARNESS_ASK:
             needs = action != "close" or any(a in ("--commit", "-m", "--message") for a in args)
             needs = needs and not (action == "rollback" and "--dry-run" in args)

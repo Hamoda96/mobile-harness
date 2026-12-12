@@ -66,7 +66,7 @@ TRANSITIONS: dict[State, frozenset[State]] = {
     State.CHECKING: frozenset({State.IMPLEMENTING, State.QA, State.REVIEW_READY, State.BLOCKED}),
     State.QA: frozenset({State.REVIEW_READY, State.QA_FAILED, State.BLOCKED}),
     State.QA_FAILED: frozenset({State.IMPLEMENTING, State.BLOCKED, State.REVIEW_READY}),
-    State.REVIEW_READY: frozenset({State.CLOSED, State.CHANGE_REQUESTED}),
+    State.REVIEW_READY: frozenset({State.CLOSED, State.CHANGE_REQUESTED, State.CHECKING}),
     State.CHANGE_REQUESTED: frozenset({State.IMPLEMENTING, State.PLANNING, State.BLOCKED}),
     State.BLOCKED: frozenset(
         {State.PLANNING, State.IMPLEMENTING, State.CHECKING, State.QA, State.REVIEW_READY}
@@ -117,6 +117,7 @@ class Task:
     base_tree: str | None = None  # snapshot when the task started
     agent_tree: str | None = None  # snapshot after the implementer's last run
     agent_files: list[str] = field(default_factory=list)  # every path an agent changed
+    user_files: list[str] = field(default_factory=list)  # the user's edits taken into the task
     risks: list[str] = field(default_factory=list)  # why the size was raised
     counters: dict[str, int] = field(
         default_factory=lambda: {
@@ -127,6 +128,7 @@ class Task:
         }
     )
     agents: dict[str, dict[str, Any]] = field(default_factory=dict)  # role -> provider, session
+    models: dict[str, dict[str, Any]] = field(default_factory=dict)  # role -> chosen model
     receipts: list[dict[str, Any]] = field(default_factory=list)  # checks and QA, per tree
     decisions: list[dict[str, Any]] = field(default_factory=list)  # what the user decided
     history: list[dict[str, Any]] = field(default_factory=list)  # state changes
@@ -249,11 +251,13 @@ def check_transition(task: Task, target: State, limits: Limits, *, tree: str | N
     )
     if skipping_plan:
         raise TaskError(f"A size {task.size} task needs an approved plan first.")
+    rechecking = target == State.CHECKING and task.blocked_from in (State.CHECKING, State.QA)
     resuming_elsewhere = (
         current == State.BLOCKED
         and task.blocked_from is not None
         and target not in (task.blocked_from, State.PLANNING, State.IMPLEMENTING)
         and target != State.REVIEW_READY  # allowed only with a passing or waived QA (above)
+        and not rechecking  # checks cost nothing and may always run again
     )
     if resuming_elsewhere:
         raise TaskError(f"Resume the task where it stopped ({task.blocked_from}).")

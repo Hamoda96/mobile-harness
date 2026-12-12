@@ -34,11 +34,17 @@ providers = ["agy", "claude", "codex"]
 [roles.qa]
 providers = ["codex", "claude", "agy"]   # a different vendor than the implementer is tried first
 
-# models.<provider>.<role>.<size>; empty means the CLI's default model
+# models.<provider>.<role>.<size>; empty means the CLI's default model.
+# "We pick" in setup fills these for Claude; Codex and agy keep their own default.
 [models.claude.planner]
-S = ""
-M = ""
-L = ""
+S = "sonnet"
+M = "opus"
+L = "opus"
+
+[allowed_models]        # the models the Lead may pick for one task, with a reason
+claude = ["haiku", "sonnet", "opus"]
+codex = ["gpt-6.2-sol", "gpt-6.1-terra"]   # see `mobile-harness models` for each CLI's list
+agy = []                # empty: the Lead keeps the defaults
 
 [budget]                # tokens per task (input + output + cache writes)
 S = 60000

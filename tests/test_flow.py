@@ -102,10 +102,12 @@ class Team:
         self.implementer: list[Callable[[Path], dict[str, Any]] | AgentResult] = []
         self.qa: list[dict[str, Any] | AgentResult] = []
         self.calls: list[tuple[str, str]] = []
+        self.models: list[tuple[str, str, str | None]] = []
         self.prompts: dict[str, list[str]] = {"planner": [], "implementer": [], "qa": []}
 
     def answer(self, provider: str, call: AgentCall) -> AgentResult:
         self.calls.append((provider, call.role))
+        self.models.append((provider, call.role, call.model))
         self.prompts[call.role].append(call.prompt)
         queue = getattr(self, call.role)
         if not queue:
@@ -529,3 +531,173 @@ class ArchitectureTests(FlowTestCase):
         self.assertIn("Not chosen for this project", self.team.prompts["qa"][0])
         pack = flow.review_report(self.harness()).message
         self.assertIn("Suggested commit message (the project's style): Dark mode", pack)
+
+
+class ModelChoiceTests(FlowTestCase):
+    project_cfg = {
+        "allowed_models": {"claude": ["sonnet", "opus"], "codex": ["gpt-6.2-sol"]},
+        "models": {"agy": {"implementer": {"S": "gemini-4-neon-medium"}}},
+    }
+
+    def test_the_default_model_comes_from_the_config(self) -> None:
+        self.start()
+        self.team.implementer.append(edit(("README.md", "# My app\n")))
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        self.assertEqual(self.team.models, [("agy", "implementer", "gemini-4-neon-medium")])
+
+    def test_a_model_from_the_allowed_list_moves_the_role_to_its_provider(self) -> None:
+        self.start()
+        h = self.harness()
+        chosen = flow.choose_model(h, "implementer", "opus", "a tricky race condition")
+        self.assertTrue(chosen.ok, chosen.message)
+        self.assertIn("claude opus", chosen.message)
+        self.team.implementer.append(edit(("README.md", "# My app\n")))
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        self.assertEqual(self.team.models, [("claude", "implementer", "opus")])
+        task = self.harness().store.require_active()
+        self.assertEqual(task.models["implementer"]["by"], "lead")
+        decision = [d for d in task.decisions if d["what"] == "model"][-1]
+        self.assertEqual(decision["reason"], "a tricky race condition")
+        pack = flow.review_report(self.harness()).message
+        self.assertIn("implementer claude opus (a tricky race condition)", pack)
+
+    def test_a_model_outside_the_list_needs_the_user(self) -> None:
+        self.start()
+        h = self.harness()
+        refused = flow.choose_model(h, "implementer", "claude:haiku", "it is a tiny change")
+        self.assertFalse(refused.ok)
+        self.assertIn("not in the user's allowed claude models (sonnet, opus)", refused.message)
+        self.assertIn("--user-choice", refused.message)
+        unknown = flow.choose_model(h, "planner", "mystery-model", "why not")
+        self.assertFalse(unknown.ok)
+        self.assertIn("<provider>:<model>", unknown.message)
+        allowed = flow.choose_model(
+            h, "implementer", "claude:haiku", "the user asked for it", user_choice=True
+        )
+        self.assertTrue(allowed.ok, allowed.message)
+        task = self.harness().store.require_active()
+        self.assertEqual(task.models["implementer"]["by"], "user")
+        self.assertFalse(flow.choose_model(h, "lead", "opus", "x").ok)
+        self.assertFalse(flow.choose_model(h, "qa", "opus", "  ").ok)
+        back = flow.choose_model(self.harness(), "implementer", "default", "back to normal")
+        self.assertTrue(back.ok)
+        self.assertNotIn("implementer", self.harness().store.require_active().models)
+
+    def test_a_same_vendor_reviewer_is_still_kept_second(self) -> None:
+        self.start(Size.M)
+        self.team.planner.append(PLAN)
+        flow.run_pipeline(self.harness())
+        self.assertTrue(flow.approve_plan(self.harness()).ok)
+        h = self.harness()
+        self.assertTrue(flow.choose_model(h, "implementer", "sonnet", "well scoped").ok)
+        note = flow.choose_model(self.harness(), "qa", "opus", "deep review")
+        self.assertIn("another vendor still reviews first", note.message)
+        self.team.implementer.append(edit((THEME, "val dark = true\n")))
+        self.team.qa.append(QA_PASS)
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        self.assertIn(("claude", "implementer", "sonnet"), self.team.models)
+        qa_runs = [m for m in self.team.models if m[1] == "qa"]
+        self.assertEqual(qa_runs[0][0], "codex", "the reviewer's vendor differs from the author")
+
+
+class OutsideEditTests(FlowTestCase):
+    def implement_then_check(self) -> None:
+        """Run the Implementer, then stop before the checks, as a busy machine would."""
+        self.start()
+        self.team.implementer.append(edit((MAIN, "fun main() { println() }\n")))
+        result = flow.implement_step(self.harness())
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.state(), State.CHECKING)
+
+    def test_edits_between_steps_stop_the_team_until_the_user_decides(self) -> None:
+        self.implement_then_check()
+        (self.root / "README.md").write_text("# App, my words\n", encoding="utf-8")
+        result = flow.run_pipeline(self.harness())
+        self.assertFalse(result.ok)
+        self.assertIn(flow.EDITS_STOP, result.message)
+        self.assertIn("README.md", result.message)
+        task = self.harness().store.require_active()
+        self.assertEqual((task.state, task.blocked_from), (State.BLOCKED, State.CHECKING))
+        status = flow.status(self.harness()).message
+        self.assertIn("task include-edits", status)
+        self.assertIn(flow.REMINDER, status)
+        kept = flow.include_edits(self.harness())
+        self.assertTrue(kept.ok, kept.message)
+        self.assertEqual(self.state(), State.CHECKING)
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        h = self.harness()
+        task = h.store.require_active()
+        self.assertEqual(task.state, State.REVIEW_READY)
+        self.assertEqual(task.user_files, ["README.md"])
+        self.assertEqual(task.agent_files, [MAIN])
+        pack = flow.review_report(h).message
+        self.assertIn("Your own edits in this task (checked and reviewed too): README.md", pack)
+        done = flow.rollback(self.harness())
+        self.assertTrue(done.ok, done.message)
+        self.assertEqual((self.root / MAIN).read_text(encoding="utf-8"), "fun main() {}\n")
+        self.assertEqual(
+            (self.root / "README.md").read_text(encoding="utf-8"),
+            "# App, my words\n",
+            "a rollback never undoes the user's own edits",
+        )
+
+    def test_undone_edits_let_the_task_go_on(self) -> None:
+        self.implement_then_check()
+        (self.root / "README.md").write_text("# oops\n", encoding="utf-8")
+        self.assertFalse(flow.run_pipeline(self.harness()).ok)
+        (self.root / "README.md").write_text("# App\n", encoding="utf-8")
+        self.assertIn("No files changed", flow.include_edits(self.harness()).message)
+        self.assertTrue(flow.retry(self.harness()).ok)
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        self.assertEqual(self.harness().store.require_active().user_files, [])
+
+    def test_edits_before_any_agent_work_become_the_starting_point(self) -> None:
+        self.start(Size.M)
+        self.team.planner.append(PLAN)
+        flow.run_pipeline(self.harness())
+        self.assertTrue(flow.approve_plan(self.harness()).ok)
+        (self.root / "README.md").write_text("# App, while you planned\n", encoding="utf-8")
+        stopped = flow.run_pipeline(self.harness())
+        self.assertFalse(stopped.ok)
+        self.assertEqual(self.harness().store.require_active().blocked_from, State.APPROVED)
+        before = self.harness().store.require_active().base_tree
+        self.assertTrue(flow.include_edits(self.harness()).ok)
+        task = self.harness().store.require_active()
+        self.assertNotEqual(task.base_tree, before)
+        self.assertEqual(task.user_files, [], "they are the starting point, not part of the change")
+        self.assertEqual(task.state, State.IMPLEMENTING)
+        self.team.implementer.append(edit((THEME, "val dark = true\n")))
+        self.team.qa.append(QA_PASS)
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        self.assertNotIn("README.md", self.harness().store.require_active().agent_files)
+
+    def test_edits_after_the_review_are_checked_and_reviewed_again(self) -> None:
+        self.start(Size.M)
+        self.team.planner.append(PLAN)
+        flow.run_pipeline(self.harness())
+        self.assertTrue(flow.approve_plan(self.harness()).ok)
+        self.team.implementer.append(edit((THEME, "val dark = true\n")))
+        self.team.qa.append(QA_PASS)
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        flow.tested(self.harness(), "user")
+        (self.root / THEME).write_text("val dark = false\n", encoding="utf-8")
+        pack = flow.review_report(self.harness()).message
+        self.assertIn("files changed after this review", pack)
+        self.assertIn("mobile-harness task include-edits", pack)
+        self.assertTrue(flow.include_edits(self.harness()).ok)
+        task = self.harness().store.require_active()
+        self.assertEqual(task.state, State.CHECKING)
+        self.assertIsNone(task.verified_by, "the change differs now: test it again")
+        self.team.qa.append(QA_PASS)
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        self.assertEqual(self.roles().count("qa"), 2)
+        self.assertEqual(self.state(), State.REVIEW_READY)
+        refused = flow.include_edits(self.harness())
+        self.assertFalse(refused.ok)
+
+    def test_a_running_task_does_not_take_edits_mid_step(self) -> None:
+        self.implement_then_check()
+        (self.root / "README.md").write_text("# mid-step\n", encoding="utf-8")
+        refused = flow.include_edits(self.harness())
+        self.assertFalse(refused.ok)
+        self.assertIn("stops before the next step", refused.message)

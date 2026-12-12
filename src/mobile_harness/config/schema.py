@@ -90,6 +90,8 @@ DEFAULT_GLOBAL: dict[str, Any] = {
     "models": {
         provider: {role: {size: "" for size in SIZES} for role in ROLES} for provider in PROVIDERS
     },
+    # allowed_models.<provider> = the models the Lead may pick for a role, with a reason.
+    "allowed_models": {provider: [] for provider in PROVIDERS},
     "budget": {"S": 60000, "M": 400000, "L": 1200000},
     "limits": {
         "qa_rounds": 2,
@@ -157,6 +159,9 @@ def validate(cfg: dict[str, Any]) -> list[str]:
         if value is not None and (not isinstance(value, int) or value <= 0):
             problems.append(f"budget.{size} must be a positive whole number of tokens")
     problems += architecture.problems(cfg)
+    from ..providers import models  # late: the providers package imports this module
+
+    problems += models.problems(cfg)
     return problems
 
 

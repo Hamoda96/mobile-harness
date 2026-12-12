@@ -27,6 +27,15 @@ For every request that changes code:
    `mobile-harness task retry`, `mobile-harness task revise -`,
    `mobile-harness task waive <item> --reason "<their words>"`, `mobile-harness task rollback`
    or `mobile-harness task cancel`.
+   If it stopped because files changed outside the team, ask the user: keep their edits in
+   the task (`mobile-harness task include-edits`), or undo them and retry. If the report
+   says files changed after the review, offer the same.
+
+Models: each role has a default model. Change it for one task only when the task clearly
+needs it (a hard bug: a stronger model; a one-line change: a faster one), only from the
+allowed list (`mobile-harness models`), with a one-line reason:
+`mobile-harness task model <role> <model> --reason "<why>"`. If the user names a model
+outside the list, add `--user-choice`; the guard asks them to confirm.
 
 Rules:
 - Never do the team's work yourself, and never edit the app's code while a task is open.

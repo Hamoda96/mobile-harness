@@ -71,8 +71,22 @@ stateDiagram-v2
 ```
 
 Any working state can move to **blocked** when the team needs you: a limit was reached,
-no provider could run, or the budget ran out. You decide what happens next: try again,
-change the plan, waive a finding, roll back or cancel.
+no provider could run, the budget ran out, or files changed outside the team. You decide
+what happens next: try again, change the plan, waive a finding, roll back or cancel.
+
+### Your own edits during a task
+
+You can keep working while the team works. Before each step that builds on the files
+(implement, check, review), the harness compares the working tree with the team's last
+snapshot. If something else changed, the team stops and the Lead asks you:
+
+- **Keep them in the task** (`mobile-harness task include-edits`). The checks and QA cover
+  your edits too, a commit includes them, and a rollback never undoes them. Edits made
+  before the Implementer's first change simply become the starting point.
+- **Undo them**, then `mobile-harness task retry`.
+
+Edits made after the review show up in the review pack. Keeping them runs the checks and
+QA again, and asks you to test once more.
 
 ## Snapshots and receipts
 
@@ -127,6 +141,32 @@ back.
 - When a provider hits a usage limit, a rate limit, an outage or a sign-in problem, the
   role moves to the next provider you allowed. The failing provider rests until its reset
   time. Other errors stop the task instead of being hidden.
+- Antigravity reports its quota (`agy usage --json`, agy 1.5.22 and later), so the harness
+  checks it before each agy run. When the model's group is used up, the role moves on
+  without spending a turn, and agy rests until the window resets. A rate-limit error while
+  quota is left counts as a short rate limit, not a used-up quota. `mobile-harness doctor`
+  shows the quota. Claude Code and Codex report limits only through their errors.
+
+## Models
+
+Each role has a default model per provider and task size (`models.*` in the config). In
+`mobile-harness setup global` you choose "we pick" (recommended defaults) or pick them
+yourself from what each CLI offers:
+
+- **Claude Code**: its aliases `haiku`, `sonnet`, `opus` and `fable`, which always point to
+  the current version.
+- **Codex**: its catalog, from `codex debug models`.
+- **Antigravity**: `agy models`.
+
+You also choose an **allowed list** per provider. For one task, the Lead may switch a
+role to another model from that list when the task needs it, with a one-line reason:
+`mobile-harness task model implementer opus --reason "a race condition across modules"`.
+The reason is saved with the task and shown in the review pack. A model outside the list
+needs you: the Lead adds `--user-choice` and the guard asks you to confirm. The rule that
+QA comes from another vendor than the author still applies.
+
+`mobile-harness models` shows the defaults and the allowed lists; `mobile-harness models
+refresh` asks each CLI again and shows new models that are not allowed yet.
 
 ## Approvals
 
