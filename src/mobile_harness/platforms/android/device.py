@@ -16,13 +16,14 @@ import re
 import shutil
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from ... import proc
 from ...core.locks import LockBusy, file_lock
 from ...paths import global_state_dir
+from ..results import Crash, SmokeResult
 from .project import AndroidProject, Module, _read, _strip_comments
 
 EPOCH_LINE = re.compile(r"^\s*(?P<ts>\d{9,}\.\d+)\s")
@@ -48,24 +49,6 @@ class Device:
     @property
     def label(self) -> str:
         return self.model.replace("_", " ") or self.serial
-
-
-@dataclass
-class Crash:
-    process: str
-    exception: str
-    at: str
-    lines: list[str] = field(default_factory=list)
-
-    def short(self) -> str:
-        return f"{self.exception} at {self.at}" if self.at else self.exception
-
-
-@dataclass
-class SmokeResult:
-    status: str  # PASS | FAIL | SKIPPED
-    message: str
-    crash: Crash | None = None
 
 
 def adb_path(root: Path) -> str | None:

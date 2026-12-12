@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from typing import Any
 
 CLASSIC = """// !$*UTF8*$!
 {
@@ -340,3 +342,98 @@ def synced_notes(root: Path) -> Path:
             "NotesWidget/Widget.swift": "import WidgetKit\n",
         },
     )
+
+
+def ips(header: dict[str, Any], body: dict[str, Any]) -> str:
+    """An .ips crash report: one line of JSON metadata, then the report."""
+    return json.dumps(header) + "\n" + json.dumps(body, indent=2)
+
+
+SIM_APP = "/Users/m/Library/Developer/CoreSimulator/Devices/NEW-1/data/Containers/Bundle"
+RUNTIME = "/Library/Developer/CoreSimulator/Volumes/iOS_23A/RuntimeRoot"
+IMAGES = [
+    {"name": "Shop.debug.dylib", "path": f"{SIM_APP}/Application/A1/Shop.app/Shop.debug.dylib"},
+    {"name": "libswiftCore.dylib", "path": f"{RUNTIME}/usr/lib/swift/libswiftCore.dylib"},
+    {"name": "UIKitCore", "path": f"{RUNTIME}/System/Library/PrivateFrameworks/UIKitCore"},
+    {"name": "CoreFoundation", "path": f"{RUNTIME}/System/Library/Frameworks/CoreFoundation"},
+]
+HEADER = {
+    "app_name": "Shop",
+    "timestamp": "2026-12-12 13:01:05.00 +0200",
+    "app_version": "1.0",
+    "build_version": "1",
+    "platform": 7,
+    "bundleID": "com.shop.app",
+    "bug_type": "309",
+    "os_version": "macOS 26.1 (25B78)",
+    "name": "Shop",
+}
+SWIFT_CRASH = ips(
+    HEADER,
+    {
+        "captureTime": "2026-12-12 13:01:04.8812 +0200",
+        "procName": "Shop",
+        "pid": 4242,
+        "exception": {"type": "EXC_BREAKPOINT", "signal": "SIGTRAP", "codes": "0x1"},
+        "termination": {"namespace": "SIGNAL", "code": 5, "indicator": "Trace/BPT trap: 5"},
+        "asi": {
+            "libswiftCore.dylib": [
+                "Shop/CartModel.swift:42: Fatal error: Unexpectedly found nil while "
+                "unwrapping an Optional value"
+            ]
+        },
+        "faultingThread": 0,
+        "threads": [
+            {
+                "triggered": True,
+                "queue": "com.apple.main-thread",
+                "frames": [
+                    {
+                        "imageOffset": 1000,
+                        "symbol": "_assertionFailure(_:_:file:line:flags:)",
+                        "imageIndex": 1,
+                    },
+                    {
+                        "imageOffset": 2000,
+                        "symbol": "CartModel.total.getter",
+                        "imageIndex": 0,
+                        "sourceFile": "/Users/m/Shop/Shop/CartModel.swift",
+                        "sourceLine": 42,
+                    },
+                    {
+                        "imageOffset": 3000,
+                        "symbol": "CartView.body.getter",
+                        "imageIndex": 0,
+                        "sourceFile": "CartView.swift",
+                        "sourceLine": 12,
+                    },
+                    {"imageOffset": 4000, "symbol": "UIApplicationMain", "imageIndex": 2},
+                ],
+            }
+        ],
+        "usedImages": IMAGES,
+    },
+)
+OBJC_CRASH = ips(
+    {**HEADER, "bundleID": "com.shop.app.widget", "name": "ShopWidget"},
+    {
+        "captureTime": "2026-12-12 13:02:00.0000 +0200",
+        "procName": "ShopWidget",
+        "exception": {"type": "EXC_CRASH", "signal": "SIGABRT"},
+        "asi": {
+            "CoreFoundation": [
+                "*** Terminating app due to uncaught exception 'NSInvalidArgumentException', "
+                "reason: 'unrecognized selector'"
+            ]
+        },
+        "lastExceptionBacktrace": [
+            {"imageOffset": 10, "symbol": "__exceptionPreprocess", "imageIndex": 3},
+            {"imageOffset": 20, "imageIndex": 0},
+        ],
+        "faultingThread": 0,
+        "threads": [{"frames": [{"imageOffset": 5, "symbol": "__pthread_kill", "imageIndex": 1}]}],
+        "usedImages": IMAGES,
+    },
+)
+OTHER_APP_CRASH = ips({**HEADER, "bundleID": "com.other", "name": "Other"}, {"procName": "Other"})
+HANG_REPORT = ips({**HEADER, "bug_type": "288"}, {"procName": "Shop"})

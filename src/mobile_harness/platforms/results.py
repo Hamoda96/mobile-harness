@@ -1,4 +1,4 @@
-"""What a platform's zero-token checks found: shared by Android and iOS."""
+"""What a platform's zero-token checks and devices found: shared by Android and iOS."""
 
 from __future__ import annotations
 
@@ -40,3 +40,21 @@ class CheckResult:
                 lines.append(f"- ... and {len(self.problems) - limit} more")
         lines += [f"Note: {note}" for note in self.notes]
         return "\n".join(lines)
+
+
+@dataclass
+class Crash:
+    process: str
+    exception: str
+    at: str  # the first frame in the app's own code, else the top frame
+    lines: list[str] = field(default_factory=list)
+
+    def short(self) -> str:
+        return f"{self.exception} at {self.at}" if self.at else self.exception
+
+
+@dataclass
+class SmokeResult:
+    status: str  # PASS | FAIL | SKIPPED
+    message: str
+    crash: Crash | None = None

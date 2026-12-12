@@ -238,9 +238,9 @@ class WizardTests(TempHomeTestCase):
         self._env.stop()
         super().tearDown()
 
-    # Questions for a project with no mobile platform: backend, lint, privacy, the kit, rules.
+    # Questions for a project with no mobile platform: backend, privacy, the kit, rules.
     def run_setup(self, kit_answer: str) -> tuple[dict, list[str]]:
-        prompter, said = scripted(["", "", "", kit_answer, ""])
+        prompter, said = scripted(["", "", kit_answer, ""])
         return setup_project(prompter, self.root), said
 
     def test_keep_the_kit_and_leave_agy_out(self) -> None:

@@ -308,6 +308,32 @@ def _ios(p: Prompter, root: Path, cfg: dict[str, Any]) -> None:
         )
 
 
+def _device(p: Prompter, cfg: dict[str, Any], *, android: bool, ios: bool) -> None:
+    """The opt-in smoke launch and crash capture: zero tokens, off unless the user says yes."""
+    ios = ios and ios_simulator.on_mac()
+    if not (android or ios):
+        return
+    where = " and ".join(
+        place
+        for place, on in (
+            ("your connected Android device or emulator", android),
+            ("the iOS simulator", ios),
+        )
+        if on
+    )
+    device = cfg.setdefault("device", {})
+    device["smoke_launch"] = p.confirm(
+        f"After the checks pass, install the app on {where}, open it and look for a crash? "
+        "(zero tokens)",
+        bool(device.get("smoke_launch", False)),
+    )
+    simulators = " (iOS: crashes on the simulators of this Mac)" if ios else ""
+    device["crash_capture"] = p.confirm(
+        f"While you test a finished change, collect the app's crashes for the report?{simulators}",
+        bool(device.get("crash_capture", False)),
+    )
+
+
 def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
     paths = ProjectPaths(root)
     existing = config.load_project(paths) if paths.config.exists() else {}
@@ -350,26 +376,20 @@ def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
         cfg["project"].get("backend_env", "staging"),
     )
     done = list(DEFAULT_DONE)
-    if not p.confirm("Run Android Lint in the checks? (slower, catches more)", True):
+    linters = ["Android Lint"] if "android" in platforms else []
+    if "ios" in platforms and (root / ".swiftlint.yml").exists():
+        linters.append("SwiftLint")
+    slower = " (slower, catches more)" if "android" in platforms else ""
+    if linters and not p.confirm(f"Run {' and '.join(linters)} in the checks?{slower}", True):
         done.remove("lint")
     cfg["checks"]["definition_of_done"] = done
     if "android" in platforms and project is not None:
         for line in android_gates.describe(android_gates.find(project)):
             p.say(line)
-        device = cfg.setdefault("device", {})
-        device["smoke_launch"] = p.confirm(
-            "After the checks pass, install the app on your connected device or emulator, "
-            "open it and look for a crash? (zero tokens; needs a device)",
-            bool(device.get("smoke_launch", False)),
-        )
-        device["crash_capture"] = p.confirm(
-            "While you test a finished change, collect the app's crashes from the device "
-            "for the report?",
-            bool(device.get("crash_capture", False)),
-        )
 
     if "ios" in platforms:
         _ios(p, root, cfg)
+    _device(p, cfg, android="android" in platforms and project is not None, ios="ios" in platforms)
 
     global_cfg = config.load_global()
     allowed = global_cfg.get("privacy", {}).get("allowed_providers", list(PROVIDERS))

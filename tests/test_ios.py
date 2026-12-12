@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import plistlib
 import sys
 import unittest
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -15,6 +17,7 @@ from mobile_harness.core import snapshot
 from mobile_harness.detectors import Severity, run_all
 from mobile_harness.detectors.base import build_context
 from mobile_harness.platforms.ios import checks, plist, simulator
+from mobile_harness.platforms.ios import device as ios_device
 from mobile_harness.platforms.ios import doctor as ios_doctor
 from mobile_harness.platforms.ios.project import load
 from mobile_harness.scan import scan
@@ -22,7 +25,17 @@ from mobile_harness.setup.prompts import Prompter
 from mobile_harness.setup.wizard import setup_project
 
 from .helpers import TempHomeTestCase, git, make_repo
-from .ios_fixtures import CLASSIC, classic_shop, synced_notes, write_files
+from .ios_fixtures import (
+    CLASSIC,
+    HANG_REPORT,
+    OBJC_CRASH,
+    OTHER_APP_CRASH,
+    SWIFT_CRASH,
+    classic_shop,
+    ips,
+    synced_notes,
+    write_files,
+)
 
 SIMULATORS = {
     "devices": {
@@ -615,3 +628,210 @@ class DoctorScanSetupTests(TempHomeTestCase):
         self.assertEqual(cfg["ios"]["scheme"], "Shop")
         self.assertIn("iOS checks need a Mac with Xcode; on this computer they are skipped.", said)
         self.assertTrue(any(line.startswith("Project file: classic groups") for line in said))
+
+
+SWIFT_TITLE = (
+    "Shop/CartModel.swift:42: Fatal error: Unexpectedly found nil while unwrapping an "
+    "Optional value"
+)
+SWIFT_AT = "CartModel.total.getter (CartModel.swift:42)"
+
+
+class FakeSimulator:
+    """Answers xcodebuild and simctl from a script, and records them."""
+
+    def __init__(self, reports: Path, crash: str = "", build_ok: bool = True) -> None:
+        self.reports = reports
+        self.crash = crash
+        self.build_ok = build_ok
+        self.calls: list[list[str]] = []
+
+    def __call__(self, argv: list[str], **_: Any) -> proc.Result:
+        self.calls.append(argv)
+        if argv[0] == "xcodebuild":
+            if not self.build_ok:
+                return result("", 65, "error: Signing for Shop requires a development team")
+            derived = Path(argv[argv.index("-derivedDataPath") + 1])
+            app = derived / "Build/Products/Debug-iphonesimulator/Shop.app"
+            app.mkdir(parents=True, exist_ok=True)
+            info = {"CFBundleIdentifier": "com.shop.app", "CFBundleExecutable": "Shop"}
+            with (app / "Info.plist").open("wb") as handle:
+                plistlib.dump(info, handle, fmt=plistlib.FMT_BINARY)
+            return result("** BUILD SUCCEEDED **")
+        command = argv[2:3]
+        if command == ["list"]:
+            return result(json.dumps(SIMULATORS))
+        if command == ["launch"]:
+            if self.crash:
+                now = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S.0000 %z")
+                text = self.crash.replace("2026-12-12 13:01:04.8812 +0200", now)
+                self.reports.mkdir(parents=True, exist_ok=True)
+                (self.reports / "Shop-2026-12-12-130105.ips").write_text(text, "utf-8")
+            return result(f"{argv[-1]}: 4242\n")
+        return result()
+
+
+class DeviceTests(TempHomeTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.root = classic_shop(make_repo(self.tmp / "shop"))
+        self.reports = self.tmp / "DiagnosticReports"
+        self.reports.mkdir()
+        self.cfg: dict[str, Any] = {"device": {"smoke_seconds": 0}}
+        self.plan = checks.IosPlan(scheme="Shop", container="Shop.xcodeproj", build=True)
+
+    def test_crash_reports(self) -> None:
+        header, body = ios_device.parse_report(SWIFT_CRASH) or ({}, {})
+        crash = ios_device.crash_from_report(header, body, "com.shop.app", "Shop")
+        assert crash is not None
+        self.assertEqual(crash.short(), f"{SWIFT_TITLE} at {SWIFT_AT}")
+        self.assertEqual(crash.lines[:2], ["Process: Shop", "Exception: EXC_BREAKPOINT (SIGTRAP)"])
+        self.assertIn("1 Shop.debug.dylib CartModel.total.getter (CartModel.swift:42)", crash.lines)
+        self.assertEqual(ios_device.report_time(header, body), 1797073264.0)
+        widget = ios_device.crash_from_report(
+            *(ios_device.parse_report(OBJC_CRASH) or ({}, {})), "com.shop.app", "Shop"
+        )
+        assert widget is not None, "an extension of the app is the app"
+        self.assertEqual(widget.process, "ShopWidget")
+        self.assertTrue(widget.exception.startswith("*** Terminating app due to uncaught"))
+        self.assertEqual(widget.at, "Shop.debug.dylib + 20", "the thrower, not the abort")
+        for text in (OTHER_APP_CRASH, HANG_REPORT):
+            parsed = ios_device.parse_report(text)
+            assert parsed is not None
+            self.assertIsNone(ios_device.crash_from_report(*parsed, "com.shop.app", "Shop"))
+        self.assertIsNone(ios_device.parse_report("not json"))
+        by_name = ips(
+            {"bug_type": "309"}, {"procName": "Shop", "exception": {"type": "EXC_BAD_ACCESS"}}
+        )
+        found = ios_device.crash_from_report(
+            *(ios_device.parse_report(by_name) or ({}, {})), "", "Shop"
+        )
+        assert found is not None
+        self.assertEqual(found.short(), "EXC_BAD_ACCESS")
+
+    def test_reports_since_a_time(self) -> None:
+        since = 1797073000.0  # 2026-12-12 12:56:40 +0200
+        files = {
+            "Shop-new.ips": SWIFT_CRASH,
+            "Shop-old.ips": SWIFT_CRASH.replace(
+                "2026-12-12 13:01:04.8812", "2026-12-01 09:00:00.0"
+            ),
+            "Other.ips": OTHER_APP_CRASH,
+            "Broken.ips": "{",
+            "Shop.diag": SWIFT_CRASH,
+        }
+        for name, text in files.items():
+            (self.reports / name).write_text(text, encoding="utf-8")
+        os.utime(self.reports / "Shop-old.ips", (since + 5, since + 5))  # copied later
+        os.utime(self.reports / "Shop-new.ips", (since + 5, since + 5))
+        found = ios_device.mac_crashes(since, "com.shop.app", "Shop", self.reports)
+        self.assertEqual([c.short() for c in found], [f"{SWIFT_TITLE} at {SWIFT_AT}"])
+        self.assertEqual(
+            ios_device.mac_crashes(since, "com.shop.app", "Shop", self.tmp / "none"), []
+        )
+
+    def test_the_app_of_a_scheme_and_its_build(self) -> None:
+        project = load(self.root)
+        assert project is not None
+        target = ios_device.app_target(project, "Shop")
+        assert target is not None
+        self.assertEqual(target.name, "Shop")
+        self.assertIs(ios_device.app_target(project, ""), target)
+        folder = checks.state_dir(self.root)
+        self.assertIsNone(ios_device.built_app(folder, target))
+        FakeSimulator(self.reports)(["xcodebuild", "-derivedDataPath", str(folder / "DerivedData")])
+        app = ios_device.built_app(folder, target)
+        assert app is not None
+        self.assertEqual((app.bundle_id, app.executable), ("com.shop.app", "Shop"))
+
+    def smoke(self, fake: FakeSimulator, alive: bool = True, mac: bool = True) -> Any:
+        with (
+            mock.patch.object(simulator, "on_mac", return_value=mac),
+            mock.patch.object(ios_device.proc, "run", side_effect=fake),
+            mock.patch.object(ios_device, "reports_dir", return_value=self.reports),
+            mock.patch.object(ios_device, "pid_alive", return_value=alive),
+            mock.patch.object(ios_device.time, "sleep"),
+        ):
+            return ios_device.smoke_launch(self.root, self.plan, self.cfg, timeout_s=60)
+
+    def test_smoke_launch(self) -> None:
+        fake = FakeSimulator(self.reports)
+        ok = self.smoke(fake)
+        self.assertEqual(ok.status, "PASS", ok.message)
+        self.assertEqual(
+            ok.message, "The app opened on iPhone 17 (iOS 26.0) and ran 0 s without a crash."
+        )
+        build = fake.calls[1]
+        self.assertEqual(build[-1], "build")
+        self.assertNotIn("-resultBundlePath", build, "the checks' result bundle is kept")
+        self.assertIn("platform=iOS Simulator,id=NEW-1", build)
+        simctl = [call[2:4] for call in fake.calls if call[:2] == ["xcrun", "simctl"]]
+        self.assertEqual(
+            simctl,
+            [
+                ["list", "devices"],
+                ["bootstatus", "NEW-1"],
+                ["install", "NEW-1"],
+                ["terminate", "NEW-1"],
+                ["launch", "NEW-1"],
+            ],
+        )
+        self.assertEqual(fake.calls[-1][-1], "com.shop.app")
+        crashed = self.smoke(FakeSimulator(self.reports, crash=SWIFT_CRASH), alive=False)
+        self.assertEqual(crashed.status, "FAIL")
+        self.assertEqual(
+            crashed.message,
+            f"The app crashed on launch on iPhone 17 (iOS 26.0): {SWIFT_TITLE} at {SWIFT_AT}",
+        )
+        for report in self.reports.glob("*.ips"):
+            report.unlink()
+        gone = self.smoke(FakeSimulator(self.reports), alive=False)
+        self.assertEqual(gone.status, "PASS")
+        self.assertIn("It was not running at the end", gone.message)
+
+    def test_smoke_launch_skips(self) -> None:
+        failed = self.smoke(FakeSimulator(self.reports, build_ok=False))
+        self.assertEqual(
+            failed.message,
+            "Smoke launch skipped: building the app failed "
+            "(error: Signing for Shop requires a development team).",
+        )
+        off = self.smoke(FakeSimulator(self.reports), mac=False)
+        self.assertEqual(off.message, "Smoke launch skipped: iOS needs a Mac.")
+        self.plan = checks.IosPlan(scheme="", container="", build=True)
+        self.assertIn("no app to open", self.smoke(FakeSimulator(self.reports)).message)
+        self.plan = checks.IosPlan(scheme="Shop", container="Shop.xcodeproj", build=True)
+        held = ios_device.LockBusy(self.tmp / "build.lock", {"purpose": "another build"})
+        with mock.patch.object(ios_device, "file_lock", side_effect=held):
+            busy = self.smoke(FakeSimulator(self.reports))
+        self.assertEqual(busy.message, "Smoke launch skipped: the simulator or Xcode is busy.")
+
+    def test_crash_capture(self) -> None:
+        with mock.patch.object(simulator, "on_mac", return_value=False):
+            self.assertIsNone(ios_device.capture_point(self.root, {}))
+        with mock.patch.object(simulator, "on_mac", return_value=True):
+            point = ios_device.capture_point(self.root, {"ios": {"scheme": "Shop"}})
+        assert point is not None
+        self.assertEqual((point["app_id"], point["process"]), ("com.shop.app", "Shop"))
+        point["since"] = 1797073000.0
+        (self.reports / "Shop.ips").write_text(SWIFT_CRASH, encoding="utf-8")
+        os.utime(self.reports / "Shop.ips", (1797073265.0, 1797073265.0))
+        with mock.patch.object(ios_device, "reports_dir", return_value=self.reports):
+            self.assertEqual(len(ios_device.captured_crashes(point)), 1)
+
+    def test_doctor_line(self) -> None:
+        def mac(argv: list[str], **_: Any) -> proc.Result:
+            if argv[0] == "xcodebuild":
+                return result("Xcode 26.1\nBuild version 17B55\n")
+            return result(json.dumps(SIMULATORS))
+
+        cfg = {"device": {"smoke_launch": True, "crash_capture": False}}
+        with (
+            mock.patch.object(simulator, "on_mac", return_value=True),
+            mock.patch.object(ios_doctor.proc, "run", side_effect=mac),
+        ):
+            lines = {c.name: c for c in ios_doctor.run(self.root, cfg)}
+        self.assertEqual(
+            lines["device (iOS)"].detail,
+            "smoke launch on simulators (an iPhone's crashes are not read yet)",
+        )
