@@ -33,12 +33,16 @@ def run(
     """Run a command without a shell. Never raises for a non-zero exit code."""
     start = time.monotonic()
     merged_env = {**os.environ, **env} if env else None
+    # Never inherit stdin: some CLIs wait for piped input when stdin is not a terminal.
+    stdin_args: dict[str, object] = (
+        {"input": input_text} if input_text is not None else {"stdin": subprocess.DEVNULL}
+    )
     try:
         proc = subprocess.run(
             args,
             cwd=str(cwd) if cwd else None,
             env=merged_env,
-            input=input_text,
+            **stdin_args,  # type: ignore[arg-type]
             capture_output=True,
             text=True,
             encoding="utf-8",

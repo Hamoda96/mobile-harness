@@ -1,0 +1,165 @@
+"""Managed blocks in agent files, guard hooks in each CLI, and the setup wizard."""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Iterator
+from pathlib import Path
+from unittest import mock
+
+from mobile_harness import config
+from mobile_harness.paths import ProjectPaths
+from mobile_harness.rules import generator
+from mobile_harness.setup.prompts import Prompter
+from mobile_harness.setup.wizard import setup_global, setup_project
+
+from .helpers import TempHomeTestCase, git, make_repo
+
+
+class BlockTests(TempHomeTestCase):
+    def test_upsert_keeps_the_users_text_and_remove_takes_only_ours(self) -> None:
+        path = self.tmp / "AGENTS.md"
+        path.write_text("# My rules\n\nBe kind.\n", encoding="utf-8")
+        self.assertFalse(generator.upsert_block(path, "first"))
+        self.assertFalse(generator.upsert_block(path, "second"))
+        text = path.read_text(encoding="utf-8")
+        self.assertIn("Be kind.", text)
+        self.assertEqual(text.count(generator.BEGIN), 1)
+        self.assertIn("second", text)
+        self.assertNotIn("first", text)
+        self.assertTrue(generator.remove_block(path, delete_if_empty=True))
+        self.assertEqual(path.read_text(encoding="utf-8"), "# My rules\n\nBe kind.\n")
+
+    def test_created_file_is_deleted_when_empty(self) -> None:
+        path = self.tmp / "NEW.md"
+        self.assertTrue(generator.upsert_block(path, "ours"))
+        generator.remove_block(path, delete_if_empty=True)
+        self.assertFalse(path.exists())
+
+    def test_sync_and_remove_project(self) -> None:
+        root = make_repo(self.tmp / "app")
+        (root / "CLAUDE.md").write_text("# Team notes\n", encoding="utf-8")
+        cfg = {"lead": {"name": "Hamoda", "language": "Egyptian Arabic"}}
+        changes = generator.sync_project(root, cfg)
+        self.assertEqual(len(changes), 2)
+        agents = (root / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("You are Hamoda, the Lead", agents)
+        self.assertIn("Reply in Egyptian Arabic", agents)
+        self.assertIn("@AGENTS.md", (root / "CLAUDE.md").read_text(encoding="utf-8"))
+        self.assertEqual(git(root, "status", "--porcelain", "--", "AGENTS.md"), "")
+        generator.sync_project(root, cfg)  # idempotent
+        self.assertEqual((root / "AGENTS.md").read_text(encoding="utf-8"), agents)
+        self.assertEqual(sorted(generator.remove_project(root)), ["AGENTS.md", "CLAUDE.md"])
+        self.assertFalse((root / "AGENTS.md").exists(), "we created it, so it goes")
+        self.assertEqual((root / "CLAUDE.md").read_text(encoding="utf-8"), "# Team notes\n")
+
+
+class HookTests(TempHomeTestCase):
+    def test_install_is_idempotent_and_keeps_other_hooks(self) -> None:
+        home = self.tmp / "user"
+        settings = home / ".claude" / "settings.json"
+        settings.parent.mkdir(parents=True)
+        mine = {"matcher": "Bash", "hooks": [{"type": "command", "command": "my-hook"}]}
+        settings.write_text(json.dumps({"hooks": {"PreToolUse": [mine]}, "model": "x"}))
+        generator.install_hook("claude", home)
+        generator.install_hook("claude", home)
+        data = json.loads(settings.read_text())
+        self.assertEqual(len(data["hooks"]["PreToolUse"]), 2)
+        self.assertEqual(data["hooks"]["PreToolUse"][0], mine)
+        self.assertIn("mobile_harness guard claude", json.dumps(data["hooks"]))
+        self.assertIn("Read(**/local.properties)", data["permissions"]["deny"])
+        self.assertTrue(generator.hook_installed("claude", home))
+        self.assertTrue(settings.with_name("settings.json.mobile-harness.bak").exists())
+        self.assertTrue(generator.uninstall_hook("claude", home))
+        data = json.loads(settings.read_text())
+        self.assertEqual(data, {"hooks": {"PreToolUse": [mine]}, "model": "x"})
+        self.assertFalse(generator.hook_installed("claude", home))
+
+    def test_codex_and_agy_files(self) -> None:
+        home = self.tmp / "user"
+        for cli in ("codex", "agy"):
+            path = generator.install_hook(cli, home)
+            self.assertTrue(path.exists())
+            self.assertTrue(generator.hook_installed(cli, home))
+            self.assertNotIn("permissions", json.loads(path.read_text()))
+            self.assertTrue(generator.uninstall_hook(cli, home))
+            self.assertFalse(generator.hook_installed(cli, home))
+
+    def test_a_broken_settings_file_is_left_alone(self) -> None:
+        home = self.tmp / "user"
+        settings = home / ".claude" / "settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text("{ not json")
+        with self.assertRaises(ValueError):
+            generator.install_hook("claude", home)
+        self.assertEqual(settings.read_text(), "{ not json")
+
+
+def scripted(answers: list[str]) -> tuple[Prompter, list[str]]:
+    said: list[str] = []
+    queue: Iterator[str] = iter(answers)
+    return Prompter(ask=lambda _q: next(queue, ""), say=said.append), said
+
+
+class WizardTests(TempHomeTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        home = str(self.tmp / "user")
+        self._env = mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home})
+        self._env.start()
+
+    def tearDown(self) -> None:
+        self._env.stop()
+        super().tearDown()
+
+    def test_global_setup_with_answers(self) -> None:
+        prompter, said = scripted(
+            [
+                "claude, codex",  # allowed CLIs
+                "1",  # lead: claude
+                "Hamoda",
+                "Egyptian Arabic with English technical terms",
+                "claude",  # planner
+                "claude, codex",  # implementer
+                "codex",  # qa
+                "",  # we pick the models
+                "",  # tester: default
+                "n",  # commit
+                "n",  # push
+                "",  # debug log on
+                "y",  # guard in claude
+                "n",  # guard in codex
+            ]
+        )
+        cfg = setup_global(prompter)
+        self.assertEqual(cfg["privacy"]["allowed_providers"], ["claude", "codex"])
+        self.assertEqual(cfg["lead"]["name"], "Hamoda")
+        self.assertEqual(cfg["roles"]["qa"]["providers"], ["codex"])
+        self.assertFalse(cfg["git"]["allow_commit"])
+        saved = config.load_global()
+        self.assertEqual(saved["lead"]["language"], "Egyptian Arabic with English technical terms")
+        self.assertTrue(generator.hook_installed("claude", self.tmp / "user"))
+        self.assertFalse(generator.hook_installed("codex", self.tmp / "user"))
+        self.assertTrue(any("/hooks" in line for line in said), "Codex needs a one-time trust")
+
+    def test_project_setup_with_defaults(self) -> None:
+        root = make_repo(self.tmp / "app")
+        (root / "settings.gradle.kts").write_text('include(":app")\n', encoding="utf-8")
+        (root / "app").mkdir()
+        (root / "app/build.gradle.kts").write_text(
+            'plugins { id("com.android.application") }\n', encoding="utf-8"
+        )
+        values = root / "app/src/main/res/values-ar"
+        values.mkdir(parents=True)
+        (values / "strings.xml").write_text("<resources/>\n", encoding="utf-8")
+        prompter, said = scripted([])
+        cfg = setup_project(prompter, root)
+        self.assertEqual(cfg["project"]["platforms"], ["android"])
+        self.assertEqual(cfg["locales"]["supported"], ["en", "ar"])
+        paths = ProjectPaths(root)
+        for path in (paths.config, paths.rules, paths.understanding, root / "AGENTS.md"):
+            self.assertTrue(path.exists(), path)
+        self.assertEqual(git(root, "status", "--porcelain", "--", ".mobile-harness"), "")
+        self.assertTrue(any("doctor" in line for line in said))
+        Path(paths.config).unlink()

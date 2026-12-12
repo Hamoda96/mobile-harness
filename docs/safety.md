@@ -1,0 +1,105 @@
+# Safety
+
+mobile-harness assumes an agent can be wrong, can be tricked by what it reads, and can cut
+corners to finish. This page describes what protects you, and what does not.
+
+## The guard
+
+The guard is one policy behind the native pre-tool hook of every CLI. Every file read,
+file edit, shell command and MCP tool call of every agent, the Lead included, goes
+through it first. It answers **allow**, **ask** or **deny**.
+
+| Example | Decision |
+|---|---|
+| Read `app/src/main/.../HomeScreen.kt` | allow |
+| Read `local.properties`, `.env`, a keystore, `~/.ssh/*` | deny |
+| Edit a generated file, `project.pbxproj`, the guard's own files | deny |
+| Edit a protected file (build scripts, the version catalog, CI) | ask |
+| `./gradlew test`, `git diff`, `ls` | allow |
+| `git commit`, `git push`, `git reset --hard`, `git clean` | ask or deny |
+| `fastlane supply`, `eas submit`, `firebase deploy`, `gradle publish` | ask |
+| A new dependency (`npm install x`, `pod install` of a new pod) | ask |
+| `adb`, `simctl`, `maestro` (a device or simulator) | ask |
+| `sudo`, reading the keychain, printing the whole environment | deny |
+| `mobile-harness approve`, `mobile-harness setup` by an agent | deny |
+| `mobile-harness task push`, `task close --commit`, `task waive` by the Lead | ask |
+| An MCP tool that sends, deletes, publishes or pushes | ask |
+
+Team agents (Planner, Implementer, QA) cannot run `mobile-harness` at all, and cannot
+read the task files of the role that reviews them.
+
+### How "ask" reaches you
+
+- **Claude Code**: the guard answers `ask`, and you get the normal permission prompt. When
+  Claude Code runs a team role in the background, `ask` becomes `deny`, because nobody is
+  there to answer.
+- **Codex and Antigravity**: their hooks cannot ask, so the action is blocked with a
+  message like `Run: mobile-harness approve a1b2c3`. You run it in your own terminal,
+  read the exact action, and type the confirmation code. The agent retries, and the
+  approval is used once.
+
+Approvals are files the agents may not touch, and the approve command refuses to run
+without a terminal, so an agent cannot approve itself.
+
+### Fail closed
+
+If the guard cannot read the hook input, it denies. If an agent's answer does not match
+its JSON schema, the step fails rather than guessing.
+
+## Secrets
+
+- Agents may not read the files listed in `paths.secrets`; Claude Code also gets matching
+  `Read(...)` deny rules in its settings.
+- Every diff sent to a model, and every debug log line, goes through secret masking
+  (private keys, GitHub, OpenAI, Anthropic, AWS, Google, Slack, GitLab and npm tokens,
+  JWTs, credentials in URLs, and values of keys named like passwords or tokens).
+- The secrets detector fails the gate when an agent writes a credential into the code.
+- mobile-harness stores no tokens. Each CLI keeps its own sign-in.
+
+## Tests cannot be gamed
+
+The test-tampering detector reads every diff. Deleting a test file, removing assertions,
+adding `@Ignore` or `.skip`, making an assertion always true, suppressing lint, or
+re-recording a screenshot or a lint baseline is flagged. Critical findings fail the gate
+until they are fixed or you waive them with a reason.
+
+## Your git history is yours
+
+- Nothing is committed during work. Snapshots use a temporary git index.
+- A commit happens only when a project allows it (`git.allow_commit`) **and** you ask for
+  it. If the project does not allow it, the Lead asks whether you want it on your own
+  responsibility; that choice is logged and the setting stays as it is.
+- Pushing works the same way, with `git.allow_push`. Force pushes are never allowed.
+- `mobile-harness task rollback` restores only the files the agents changed. A file you
+  edited after the agent is left alone and reported.
+
+## Other people's code
+
+A pull request from someone else is reviewed from its diff only
+(`mobile-harness task new --type review --pr <n>`). Nothing is checked out, built or run.
+Agent CLIs can run a project's hooks and MCP servers when they open it, so untrusted
+code is never opened as a project.
+
+## Privacy
+
+- mobile-harness has no telemetry and makes no network calls of its own.
+- Each project can limit which vendors may see its code (`privacy.allowed_providers`).
+- Agent CLIs are started with their own telemetry and error reporting turned off where
+  they support it.
+- The debug log stays on your machine. `mobile-harness debug report` makes a zip with
+  secrets and emails removed; read it before you share it.
+
+## What the guard is not
+
+Hooks are guardrails, not a sandbox. A determined process on your machine can do what
+your user can do. mobile-harness combines the guard with each CLI's own sandbox and
+permission modes, so that one bypass does not open everything. Run agents in a
+container or a separate user account if you need a hard boundary.
+
+Known gaps in v0.1:
+
+- Codex runs user hooks only after you trust them once: open `codex`, run `/hooks`, and
+  trust the mobile-harness hook. `mobile-harness doctor` reminds you.
+- The Antigravity hook format is not verified yet. `mobile-harness doctor` marks it.
+
+To report a vulnerability, see [SECURITY.md](../SECURITY.md).

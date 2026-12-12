@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import sys
 import unittest
 
@@ -50,7 +52,10 @@ class ProcTests(unittest.TestCase):
 
 class CliTests(unittest.TestCase):
     def test_no_command_prints_help(self) -> None:
-        self.assertEqual(main([]), 0)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(main([]), 0)
+        self.assertIn("mobile-harness", out.getvalue())
 
 
 if __name__ == "__main__":

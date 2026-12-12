@@ -1,0 +1,486 @@
+"""The guard policy: what an agent may read, edit and run.
+
+Three answers: ALLOW, ASK (needs your one-time approval) and DENY (never through an
+agent). The same policy serves every CLI; hook.py translates it to each protocol.
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+from typing import Any
+
+from ..config.schema import DEFAULT_GENERATED, DEFAULT_PROTECTED, DEFAULT_SECRETS
+from ..paths import PROJECT_DIRNAME
+from .commands import Segment, parse
+from .globs import matches, normalize
+
+READ_ONLY_ROLES = frozenset({"planner", "qa"})
+SUBAGENT_ROLES = frozenset({"planner", "implementer", "qa"})
+
+# Files that configure the agents and their hooks. An agent that edits these could
+# switch the guard off, so they are managed only by `mobile-harness rules sync`.
+GUARD_FILES = (
+    ".claude/settings.json",
+    ".claude/settings.local.json",
+    ".claude/hooks/**",
+    ".codex/**",
+    ".agents/hooks.json",
+    ".agents/settings.json",
+    ".gemini/**",
+    ".mcp.json",
+    ".agents/mcp_config.json",
+)
+
+# Secrets that live outside the project, relative to the home folder.
+HOME_SECRETS = (
+    ".ssh/**",
+    ".aws/**",
+    ".gnupg/**",
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+    ".docker/config.json",
+    ".kube/config",
+    ".config/gh/**",
+    ".config/gcloud/**",
+    ".gradle/gradle.properties",
+    ".claude/.credentials.json",
+    ".codex/auth.json",
+    ".gemini/oauth_creds.json",
+    ".gemini/**/credentials*",
+    ".mobile-harness/**",
+    "Library/Keychains/**",
+    ".appstoreconnect/**",
+    ".fastlane/**",
+)
+
+# Commands that change your repository's history or throw away work: never by an agent.
+GIT_DENY = {
+    "commit": "Agents never commit. The harness commits after you approve the change.",
+    "rebase": "Rewriting history is yours to do.",
+    "merge": "Merging is yours to do.",
+    "pull": "Pulling merges into your branch; that is yours to do.",
+    "reset": "Reset can throw away work.",
+    "clean": "Clean deletes untracked files for good.",
+    "stash": "Stash moves your uncommitted work away.",
+    "checkout": "Checkout can switch branches or throw away changes.",
+    "switch": "Switching branches is yours to do.",
+    "restore": "Restore throws away changes. Ask for a rollback instead.",
+    "tag": "Tags are yours to create.",
+    "filter-branch": "Rewriting history is yours to do.",
+    "filter-repo": "Rewriting history is yours to do.",
+    "update-ref": "Changing refs directly is not allowed.",
+    "cherry-pick": "Cherry-picking changes your branch; that is yours to do.",
+    "revert": "Reverting creates commits; that is yours to do.",
+    "am": "Applying mail patches creates commits.",
+    "apply": "Use your edit tools, so every change goes through the guard.",
+    "worktree": "Worktrees are managed by you.",
+    "submodule": "Submodule changes are yours to do.",
+}
+GIT_READ = {
+    "status",
+    "diff",
+    "log",
+    "show",
+    "blame",
+    "ls-files",
+    "ls-tree",
+    "grep",
+    "rev-parse",
+    "describe",
+    "shortlog",
+    "cat-file",
+    "fetch",
+    "help",
+    "version",
+}
+ASK_WORDS = (
+    "deploy",
+    "publish",
+    "submit",
+    "release",
+    "upload",
+    "promote",
+    "rollout",
+    "distribute",
+)
+WRITERS = {"sed", "perl", "tee", "cp", "mv", "rm", "truncate", "ln", "install", "dd", "rsync"}
+DEVICE_TOOLS = {"maestro", "agent-device"}
+CLOUD_TOOLS = {"gcloud", "aws", "az", "kubectl", "terraform", "helm", "pulumi", "heroku", "vercel"}
+SAFE_FASTLANE = {"lanes", "list", "--version", "-v", "env", "test", "tests", "lint", "scan"}
+SAFE_NPX = {"expo", "react-native", "jest", "tsc", "eslint", "prettier", "detox", "pod-install"}
+
+
+class Verdict(StrEnum):
+    ALLOW = "allow"
+    ASK = "ask"
+    DENY = "deny"
+
+
+@dataclass
+class Decision:
+    verdict: Verdict
+    reason: str = ""
+    approval_kind: str | None = None
+    approval_action: str | None = None
+
+    @property
+    def allowed(self) -> bool:
+        return self.verdict == Verdict.ALLOW
+
+
+ALLOW = Decision(Verdict.ALLOW)
+
+
+def _deny(reason: str) -> Decision:
+    return Decision(Verdict.DENY, reason)
+
+
+def _ask(reason: str, kind: str, action: str) -> Decision:
+    return Decision(Verdict.ASK, reason, kind, action)
+
+
+def _strongest(decisions: list[Decision]) -> Decision:
+    for verdict in (Verdict.DENY, Verdict.ASK):
+        for decision in decisions:
+            if decision.verdict == verdict:
+                return decision
+    return ALLOW
+
+
+# Harness commands that only the user may decide, so the guard asks them first.
+HARNESS_ASK = {
+    "push": "Pushing needs your approval.",
+    "close": "Committing needs your approval.",
+    "rollback": "Rolling back undoes the agents' changes. It needs your approval.",
+    "waive": "Accepting a failed check or review needs your approval.",
+    "budget": "Raising the token budget needs your approval.",
+}
+
+
+class Policy:
+    def __init__(self, root: Path, cfg: dict[str, Any] | None = None, role: str = "lead") -> None:
+        cfg = cfg or {}
+        paths = cfg.get("paths", {})
+        self.root = root.resolve()
+        self.role = role
+        self.secrets = list(paths.get("secrets", DEFAULT_SECRETS))
+        self.protected = list(paths.get("protected", DEFAULT_PROTECTED))
+        self.generated = list(paths.get("generated", DEFAULT_GENERATED))
+        self.home = Path.home().resolve()
+        self.temp = Path(tempfile.gettempdir()).resolve()
+
+    # ---- paths -------------------------------------------------------------------------
+
+    def _absolute(self, path: str) -> Path:
+        expanded = os.path.expanduser(normalize(path))
+        candidate = Path(expanded)
+        if not candidate.is_absolute():
+            candidate = self.root / candidate
+        try:
+            return candidate.resolve()
+        except OSError:
+            return candidate
+
+    def relative(self, path: str) -> str | None:
+        """Path relative to the project with forward slashes, or None if outside it."""
+        absolute = self._absolute(path)
+        try:
+            return absolute.relative_to(self.root).as_posix()
+        except ValueError:
+            return None
+
+    def _home_secret(self, path: str) -> str | None:
+        absolute = self._absolute(path)
+        try:
+            rel = absolute.relative_to(self.home).as_posix()
+        except ValueError:
+            return None
+        return matches(rel, HOME_SECRETS)
+
+    def _in_temp(self, path: str) -> bool:
+        absolute = self._absolute(path)
+        return absolute == self.temp or self.temp in absolute.parents
+
+    def check_read(self, path: str) -> Decision:
+        rel = self.relative(path)
+        if rel is None:
+            if (rule := self._home_secret(path)) is not None:
+                return _deny(f"{path} holds credentials ({rule}). Agents never read secrets.")
+            return ALLOW
+        if (rule := matches(rel, self.secrets)) is not None:
+            return _deny(f"{rel} is a secret file ({rule}). Agents never read secrets.")
+        if (
+            self.role in SUBAGENT_ROLES
+            and rel.startswith(f"{PROJECT_DIRNAME}/")
+            and not rel.startswith(f"{PROJECT_DIRNAME}/runs/")
+        ):
+            return _deny("The harness folder is private to the harness.")
+        return ALLOW
+
+    def check_edit(self, path: str) -> Decision:
+        rel = self.relative(path)
+        if rel is None:
+            if self._in_temp(path):
+                return ALLOW
+            return _deny(f"{path} is outside the project. Agents only change project files.")
+        if (rule := matches(rel, self.secrets)) is not None:
+            return _deny(f"{rel} is a secret file ({rule}). Agents never touch secrets.")
+        if rel == ".git" or rel.startswith(".git/"):
+            return _deny("Git's own files are never edited by agents.")
+        if rel == PROJECT_DIRNAME or rel.startswith(f"{PROJECT_DIRNAME}/"):
+            return _deny("The harness folder is managed by the harness only.")
+        if (rule := matches(rel, GUARD_FILES)) is not None:
+            return _deny(f"{rel} configures the agents and their guard ({rule}).")
+        if self.role in READ_ONLY_ROLES:
+            return _deny(f"The {self.role} role is read-only.")
+        if (rule := matches(rel, self.generated)) is not None:
+            return _deny(f"{rel} is generated ({rule}). Change the source it is built from.")
+        if rel.endswith(".pbxproj"):
+            return _deny(
+                "Xcode project files are not edited by hand. Use the Xcode build tools, "
+                "or ask the user to add the file in Xcode."
+            )
+        if (rule := matches(rel, self.protected)) is not None:
+            return _ask(f"{rel} is a protected file ({rule}).", "edit", rel)
+        return ALLOW
+
+    # ---- commands ----------------------------------------------------------------------
+
+    def check_command(self, command: str) -> Decision:
+        parsed = parse(command)
+        decisions: list[Decision] = []
+        for word in parsed.all_words:
+            for candidate in (word, word.split("=", 1)[-1]):
+                if not candidate or candidate.startswith("-") or "\n" in candidate:
+                    continue
+                read = self.check_read(candidate)
+                if read.verdict == Verdict.DENY and "never read secrets" in read.reason:
+                    return _deny(f"The command touches a secret: {read.reason}")
+        for target in parsed.redirect_targets:
+            decisions.append(self.check_edit(target))
+        programs = [segment.program for segment in parsed.segments]
+        if any(p in ("curl", "wget") for p in programs) and any(
+            p in ("sh", "bash", "zsh", "python", "python3", "node") for p in programs[1:]
+        ):
+            return _deny("Piping a download into an interpreter is not allowed.")
+        for segment in parsed.segments:
+            decisions.append(self._segment(segment, command))
+            decisions.extend(self._writes_to_paths(segment))
+        decision = _strongest(decisions)
+        if decision.verdict == Verdict.ASK:
+            # Bind the approval to the whole command, not only the risky part.
+            decision.approval_kind, decision.approval_action = "command", command
+        return decision
+
+    def _writes_to_paths(self, segment: Segment) -> list[Decision]:
+        if segment.program not in WRITERS:
+            return []
+        if segment.program in ("sed", "perl") and not any(a.startswith("-i") for a in segment.args):
+            return []
+        return [
+            self.check_edit(arg)
+            for arg in segment.args
+            if not arg.startswith("-") and ("/" in arg or "." in arg)
+        ]
+
+    def _segment(self, segment: Segment, raw: str) -> Decision:
+        program, args = segment.program, segment.args
+        lowered = [arg.lower() for arg in args]
+        if not program:
+            return ALLOW
+        if program in ("sudo", "doas", "su") or "sudo" in segment.wrappers:
+            return _deny("Agents never run commands as an administrator.")
+        if program in ("mkfs", "diskutil", "fdisk", "format"):
+            return _deny("Disk tools are never run by agents.")
+        if program == "security" and any(
+            a in ("find-generic-password", "find-internet-password", "dump-keychain")
+            for a in lowered
+        ):
+            return _deny("Reading the keychain is never allowed.")
+        if program in ("env", "printenv", "set", "export") and not args:
+            return _deny("Printing the whole environment can leak secrets.")
+        if program in ("mobile-harness", "mh") or (
+            program.startswith("python") and "mobile_harness" in args
+        ):
+            return self._harness(args)
+        if program == "git":
+            return self._git(args)
+        if program == "gh":
+            return self._gh(args, raw)
+        if program == "rm":
+            return self._rm(args)
+        if program in ("curl", "wget") and any(
+            a in ("-x", "--request", "-d", "--data", "--data-binary", "-f", "--form", "-t")
+            or a.startswith(("--data", "--upload-file", "-xpost", "-xput", "-xdelete"))
+            for a in lowered
+        ):
+            return _ask("This command sends data to a server.", "command", raw)
+        if program == "fastlane" or (program == "bundle" and "fastlane" in lowered):
+            # Lanes are named by you, so only well-known local lanes run without asking.
+            words = [a for a in lowered if a not in ("exec", "fastlane", "android", "ios")]
+            if not words or words[0] not in SAFE_FASTLANE:
+                return _ask("Fastlane lanes can sign, upload or publish.", "command", raw)
+        if program == "eas" and args and lowered[0] in ("build", "submit", "update"):
+            return _ask(f"`eas {args[0]}` costs money or publishes to users.", "command", raw)
+        if program == "firebase" and any(
+            a.startswith(("deploy", "remoteconfig", "appdistribution", "auth:import"))
+            or a.endswith(":delete")
+            for a in lowered
+        ):
+            return _ask("This Firebase command changes a live project.", "command", raw)
+        if program in CLOUD_TOOLS:
+            return _ask(f"`{program}` changes cloud infrastructure.", "command", raw)
+        if program == "xcrun" and any(a in ("altool", "notarytool") for a in lowered):
+            return _ask("This uploads to Apple.", "command", raw)
+        if program == "asc" and any(
+            w in a for a in lowered for w in (*ASK_WORDS, "create", "delete")
+        ):
+            return _ask("This changes App Store Connect.", "command", raw)
+        if program in ("gradlew", "gradle", "gradlew.bat") and any(
+            word in arg for arg in lowered for word in ("publish", "upload", "promote")
+        ):
+            return _ask("This Gradle task publishes outside your machine.", "command", raw)
+        if program in ("npm", "yarn", "pnpm", "bun") and args:
+            return self._package_manager(program, lowered, raw)
+        python_add = program in ("pip", "pip3", "uv", "poetry") and any(
+            a in ("install", "add") for a in lowered
+        )
+        if python_add and len([a for a in lowered if not a.startswith("-")]) > 1:
+            return _ask("Adding a dependency needs your approval.", "command", raw)
+        if program in ("flutter", "dart") and "pub" in lowered and "add" in lowered:
+            return _ask("Adding a dependency needs your approval.", "command", raw)
+        if program == "npx" and args and lowered[0].split("@")[0] not in SAFE_NPX:
+            return _ask(f"`npx {args[0]}` downloads and runs a package.", "command", raw)
+        if program == "adb" and args and not set(lowered[:1]) & {"devices", "logcat", "version"}:
+            return _ask("Agents use devices only when you ask.", "command", raw)
+        if (
+            program == "xcrun"
+            and "simctl" in lowered
+            and any(a in ("install", "launch", "erase", "boot", "uninstall") for a in lowered)
+        ):
+            return _ask("Agents use simulators only when you ask.", "command", raw)
+        if program in DEVICE_TOOLS:
+            return _ask("Agents use devices only when you ask.", "command", raw)
+        return ALLOW
+
+    def _harness(self, args: list[str]) -> Decision:
+        words = [a for a in args if not a.startswith("-") and a not in ("-m", "mobile_harness")]
+        sub = words[0] if words else ""
+        if self.role in SUBAGENT_ROLES:
+            return _deny("Team agents do not run mobile-harness; the Lead does.")
+        if sub in ("approve", "guard", "uninstall", "setup") or (
+            sub == "rules" and "remove" in words
+        ):
+            return _deny(f"`mobile-harness {sub}` is for the user, in their own terminal.")
+        action = words[1] if len(words) > 1 else ""
+        raw = " ".join(["mobile-harness", *args])
+        if "--on-my-responsibility" in args:
+            return _ask("This overrides a project rule on your responsibility.", "command", raw)
+        if sub == "task" and action in HARNESS_ASK:
+            needs = action != "close" or any(a in ("--commit", "-m", "--message") for a in args)
+            needs = needs and not (action == "rollback" and "--dry-run" in args)
+            if needs:
+                return _ask(HARNESS_ASK[action], "command", raw)
+        if (sub, action) in (("config", "set"), ("rules", "add")):
+            return _ask(
+                "Changing the project's settings or rules needs your approval.", "command", raw
+            )
+        return ALLOW
+
+    def _git(self, args: list[str]) -> Decision:
+        rest = list(args)
+        while rest and rest[0].startswith("-"):
+            flag = rest.pop(0)
+            if flag in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") and rest:
+                rest.pop(0)
+        if not rest:
+            return ALLOW
+        sub, sub_args = rest[0], rest[1:]
+        if sub == "push":
+            if any(a in ("-f", "--force", "--mirror", "--delete", "-d") for a in sub_args) or any(
+                a.startswith(("--force", "+")) for a in sub_args
+            ):
+                return _deny("Force pushes and remote deletes are never done by agents.")
+            return _ask("Pushing needs your approval.", "command", "git " + " ".join(args))
+        if sub in GIT_DENY:
+            return _deny(GIT_DENY[sub])
+        if sub == "branch" and any(
+            a in ("-d", "-D", "--delete", "-m", "-M", "--move", "-f", "--force") for a in sub_args
+        ):
+            return _deny("Deleting or renaming branches is yours to do.")
+        if sub == "remote" and sub_args and sub_args[0] not in ("-v", "show", "get-url"):
+            return _deny("Changing remotes is yours to do.")
+        if sub == "config" and not any(
+            a in ("--get", "--list", "-l", "--get-all") for a in sub_args
+        ):
+            return _deny("Changing git config is yours to do.")
+        if sub in GIT_READ or sub in ("branch", "remote", "config", "add", "rm", "mv"):
+            return ALLOW
+        return ALLOW
+
+    def _gh(self, args: list[str], raw: str) -> Decision:
+        lowered = [a.lower() for a in args]
+        if not lowered:
+            return ALLOW
+        if lowered[0] == "auth" and "token" in lowered:
+            return _deny("Printing tokens is never allowed.")
+        reading = (
+            lowered[0] in ("pr", "issue", "run", "repo", "release")
+            and len(lowered) > 1
+            and (lowered[1] in ("view", "list", "diff", "checks", "status"))
+        )
+        if reading:
+            return ALLOW
+        if lowered[0] == "api":
+            method = "GET"
+            for index, arg in enumerate(lowered):
+                if arg in ("-x", "--method") and index + 1 < len(lowered):
+                    method = lowered[index + 1].upper()
+                elif arg.startswith("--method="):
+                    method = arg.split("=", 1)[1].upper()
+            has_fields = any(a in ("-f", "-F", "--field", "--raw-field", "--input") for a in args)
+            if method == "GET" and not has_fields:
+                return ALLOW
+        return _ask("This changes something on GitHub.", "command", raw)
+
+    def _rm(self, args: list[str]) -> Decision:
+        targets = [a for a in args if not a.startswith("-")]
+        for target in targets:
+            absolute = self._absolute(target)
+            if absolute in (self.root, self.home, Path(absolute.anchor)) or target in ("*", "~"):
+                return _deny("Deleting the project, your home or the disk is never allowed.")
+            if self.relative(target) is None and not self._in_temp(target):
+                return _deny(f"{target} is outside the project.")
+            decision = self.check_edit(target)
+            if not decision.allowed:
+                return decision
+        return ALLOW
+
+    def _package_manager(self, program: str, lowered: list[str], raw: str) -> Decision:
+        sub = lowered[0]
+        if sub == "publish" or (sub == "npm" and "publish" in lowered):
+            return _ask("Publishing a package needs your approval.", "command", raw)
+        adding = sub in ("add",) or (
+            sub in ("install", "i") and any(not a.startswith("-") for a in lowered[1:])
+        )
+        if adding:
+            return _ask("Adding a dependency needs your approval.", "command", raw)
+        if sub in ("exec", "dlx", "x") and program in ("pnpm", "yarn", "bun"):
+            return _ask(f"`{program} {sub}` downloads and runs a package.", "command", raw)
+        return ALLOW
+
+    # ---- MCP tools ---------------------------------------------------------------------
+
+    def check_mcp(self, tool_name: str) -> Decision:
+        name = tool_name.lower()
+        risky = (*ASK_WORDS, "send", "delete", "remove", "create_user", "update_user", "push")
+        if any(word in name for word in risky):
+            return _ask(
+                f"The tool {tool_name} changes something outside your machine.", "mcp", tool_name
+            )
+        return ALLOW

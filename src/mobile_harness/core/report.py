@@ -1,0 +1,131 @@
+"""Plain-text messages for the Lead to show the user: plans, questions and the review pack."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ..detectors.base import Finding, Severity
+from .ledger import Usage
+from .tasks import Task
+
+ICON = {"verified": "✓", "unverified": "⚠", "failed": "✗"}
+
+
+def questions(task: Task, data: dict[str, Any], max_rounds: int) -> str:
+    lines = [
+        f"Task {task.id}: the Planner has questions (round "
+        f"{task.counters['question_rounds']} of {max_rounds})."
+    ]
+    lines += [f"{i}. {q}" for i, q in enumerate(data.get("questions", []), start=1)]
+    lines.append("Next: ask the user, then `mobile-harness task answer -` with their answers.")
+    return "\n".join(lines)
+
+
+def plan(task: Task, data: dict[str, Any]) -> str:
+    lines = [
+        f"Task {task.id} plan v{task.counters['plan_version']} (size {task.size})",
+        "",
+        "You asked:",
+    ]
+    lines += [f"- {item}" for item in data.get("you_asked", [])]
+    lines += ["", "I'll do:"]
+    lines += [f"{s['n']}. {s['text']}" for s in data.get("steps", [])]
+    lines += ["", "Done when:"]
+    lines += [f"AC{a['id']}. {a['text']} ({a['evidence']})" for a in data.get("acceptance", [])]
+    if data.get("assumptions"):
+        lines += ["", "Assumptions:"] + [f"- {a}" for a in data["assumptions"]]
+    if data.get("risks"):
+        lines += ["", "Risks:"] + [f"- {r}" for r in data["risks"]]
+    lines += [
+        "",
+        "Next: show this to the user. If they approve: `mobile-harness task approve`. "
+        "To change it: `mobile-harness task revise -` with their feedback.",
+    ]
+    return "\n".join(lines)
+
+
+def findings_text(findings: list[Finding], limit: int = 15) -> str:
+    if not findings:
+        return "None."
+    lines = [f"- [{f.severity}] {f.where()}: {f.message}" for f in findings[:limit]]
+    if len(findings) > limit:
+        lines.append(f"- ... and {len(findings) - limit} more")
+    return "\n".join(lines)
+
+
+def tokens(usage: Usage) -> str:
+    text = f"{usage.billable_tokens:,} tokens"
+    if usage.cache_read_tokens:
+        text += f" (+{usage.cache_read_tokens:,} cached)"
+    if usage.cost_usd:
+        text += f", ${usage.cost_usd:.2f}"
+    return text
+
+
+def review_pack(
+    task: Task,
+    *,
+    plan_data: dict[str, Any] | None,
+    qa_data: dict[str, Any] | None,
+    findings: list[Finding],
+    diff_stat: str,
+    usage: Usage,
+    runs: list[dict[str, Any]],
+    current_tree: str,
+) -> str:
+    lines = [f"Review pack: task {task.id}, {task.title} ({task.type}, size {task.size})", ""]
+    if plan_data and plan_data.get("you_asked"):
+        lines += ["You asked:"] + [f"- {item}" for item in plan_data["you_asked"]] + [""]
+    lines += ["What changed:", diff_stat.strip() or "(no file changes)", ""]
+    checks = task.latest_receipt("checks")
+    if checks:
+        fresh = "" if checks["tree"] == current_tree else " (files changed after this run)"
+        lines.append(f"Checks: {checks['status']}{fresh}")
+    qa = task.latest_receipt("qa")
+    if qa:
+        fresh = "" if qa["tree"] == current_tree else " (files changed after this review)"
+        same = " Same vendor as the author: weaker review." if qa.get("same_vendor") else ""
+        lines.append(f"QA ({qa.get('provider', '?')}): {qa['status']}{fresh}.{same}")
+    if qa_data:
+        criteria = {a["id"]: a for a in qa_data.get("acceptance", [])}
+        if plan_data and plan_data.get("acceptance"):
+            lines += ["", "Acceptance criteria:"]
+            for ac in plan_data["acceptance"]:
+                verdict = criteria.get(
+                    ac["id"], {"status": "unverified", "evidence": "not reviewed"}
+                )
+                icon = ICON.get(verdict["status"], "⚠")
+                lines.append(f"{icon} AC{ac['id']}. {ac['text']}: {verdict['evidence']}")
+        if qa_data.get("findings"):
+            lines += ["", "QA findings:"]
+            lines += [
+                f"- [{f['severity']}] {f['file']}:{f.get('line') or '?'} {f['problem']}"
+                for f in qa_data["findings"]
+            ]
+    shown = [f for f in findings if f.severity != Severity.INFO]
+    if shown:
+        lines += ["", "Detector findings:", findings_text(shown)]
+    waived = [d for d in task.decisions if d["what"] == "waive"]
+    if waived:
+        lines += ["", "Waived by you:"] + [f"- {d['item']}: {d['reason']}" for d in waived]
+    switched = [r for r in runs if r.get("status") not in ("ok",)]
+    lines += ["", f"Cost: {tokens(usage)} in {len(runs)} agent runs."]
+    if switched:
+        lines.append(
+            "Provider problems: "
+            + "; ".join(f"{r['provider']} {r['status']}" for r in switched[:5])
+        )
+    if task.verified_by:
+        lines.append(f"Device test: {task.verified_by}.")
+    else:
+        lines += [
+            "",
+            "Device test: not yet. Ask the user to try it on a device, then record it "
+            "with `mobile-harness task tested --by user` (or agent, not_tested).",
+        ]
+    lines += [
+        "",
+        "Next: the user decides: close (optionally with a commit), push, request a "
+        "change, or roll back.",
+    ]
+    return "\n".join(lines)

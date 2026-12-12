@@ -1,0 +1,100 @@
+# Architecture
+
+mobile-harness is a small Python program with no runtime dependencies. The agent CLIs
+do the thinking; mobile-harness owns the process: state, snapshots, checks, evidence,
+fallback and safety.
+
+```mermaid
+flowchart TB
+    You([You]) <--> Lead[Lead agent<br/>Claude Code, Codex or Antigravity]
+    Lead -->|mobile-harness task ...| CLI[CLI]
+    CLI --> Flow[Task flow]
+    Flow --> Store[(Task store<br/>.mobile-harness/tasks)]
+    Flow --> Snap[Snapshots<br/>temporary git index]
+    Flow --> Runner[Role runner<br/>fallback + ledger]
+    Runner --> P1[claude -p]
+    Runner --> P2[codex exec]
+    Runner --> P3[agy -p]
+    Flow --> Gates[Gates]
+    Gates --> Gradle[Platform checks<br/>Gradle]
+    Gates --> Det[Detectors]
+    P1 & P2 & P3 -.every tool call.-> Guard[Guard hook]
+    Lead -.every tool call.-> Guard
+    Guard --> Approvals[(Approvals)]
+```
+
+## Components
+
+| Module | Responsibility |
+|---|---|
+| `cli.py` | Every command. Plain text output, `--json` for tools. |
+| `core/flow.py` | The task flow: start, plan, implement, check, QA, the pipeline, the background runner, and your decisions. |
+| `core/tasks.py` | Task data, the state machine and its guards, the task store. |
+| `core/snapshot.py` | Snapshots with a temporary index, diffs, and the rollback that only touches the agents' files. |
+| `core/approvals.py` | One-time approvals: request, grant, consume. |
+| `core/ledger.py` | Every agent run with its tokens, cost and duration. |
+| `core/report.py` | Questions, plans and the review pack, as text. |
+| `providers/` | One adapter per CLI: the command, the output parser, error classification, fallback and cooldowns. |
+| `guard/` | The policy (allow, ask, deny), the shell command parser, and the hook protocol of each CLI. |
+| `detectors/` | Diff-based checks that cost no tokens. |
+| `platforms/` | Platform detection, and the Android adapter (project model, impacted modules, Gradle, output parsing, doctor). |
+| `rules/` | The Lead's instructions and the role prompts, and the files they are written to. |
+| `setup/`, `doctor.py`, `scan.py` | Setup questions, health checks, and the project summary agents read first. |
+| `redact.py`, `debuglog.py` | Secret masking, and the local debug log. |
+
+## Files on disk
+
+Per project, in `.mobile-harness/` (hidden from git through `.git/info/exclude`):
+
+```text
+.mobile-harness/
+  project.toml          project settings
+  rules.md              rules you approved
+  understanding.md      the project summary from `scan`
+  history.md            one line per finished task
+  usage.jsonl           every agent run: tokens, cost, duration
+  approvals/            pending and granted approvals
+  debug/                daily debug log (secrets removed), kept 14 days
+  runs/<task>/<role>-N/ working files of each agent call
+  tasks/active/<task>/  the open task: task.json, request.md, plan.json, qa.json, ...
+  tasks/done/<task>/    finished tasks (removed after a push)
+```
+
+Per machine, in `~/.mobile-harness/` (or `$MOBILE_HARNESS_HOME`):
+
+```text
+~/.mobile-harness/
+  config.toml           global settings
+  state/providers.json  which providers are resting, and until when
+  state/locks/          the build lock shared by all projects
+```
+
+## Running the team in the background
+
+An agent turn can take many minutes, longer than the Lead's own tool calls are allowed
+to run. So the Lead starts the team with `mobile-harness task run --background` and
+then waits with `mobile-harness task status --wait 480`, as often as needed.
+
+The background runner is a detached `python -m mobile_harness task run`. It writes its
+process id to `runner.json`, so only one runner works on a task, `status` knows whether
+the team is still working, and `cancel` or `rollback` can stop it together with the
+agent it started.
+
+## One agent call
+
+1. The flow renders the role's prompt from `rules/templates/<role>.md`, with the plan,
+   the project rules and the project summary.
+2. The role runner picks the first provider that is allowed, installed and not resting.
+3. The provider adapter starts the CLI with a strict JSON schema for the answer, in
+   read-only mode for the Planner and QA, and with `MOBILE_HARNESS_ROLE` set so the
+   guard knows who is acting.
+4. The answer is validated against the schema. A malformed answer gets one retry in the
+   same session; then the call fails closed.
+5. Usage is recorded in the ledger. Limits and outages move the role to the next provider.
+
+## Design rules
+
+- Code, not prompts, enforces the process.
+- Nothing is committed, pushed or sent without you.
+- Fail closed: bad input to the guard, or a bad answer from an agent, stops the action.
+- No telemetry, no network calls of our own.

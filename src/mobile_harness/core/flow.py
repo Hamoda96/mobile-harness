@@ -1,0 +1,1124 @@
+"""The task flow: plan, implement, check, review, report, close.
+
+Every step is deterministic code around one agent call at most. The Lead calls these
+through the CLI and shows the user what they print.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import secrets
+import signal
+import subprocess
+import sys
+import time
+import traceback
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+from .. import config, proc
+from ..config.schema import VENDOR
+from ..debuglog import DebugLog
+from ..detectors import Finding, Severity, run_all
+from ..detectors.base import build_context
+from ..paths import ProjectPaths, find_project_root
+from ..platforms.android import checks as android_checks
+from ..platforms.android import project as android_project
+from ..platforms.detect import detect
+from ..providers import REGISTRY
+from ..providers.base import AgentCall, Provider
+from ..providers.fallback import Health
+from ..providers.runner import RoleOutcome, model_for, run_role
+from ..providers.schemas import ROLE_SCHEMAS
+from ..redact import redact
+from ..rules.generator import render
+from . import report, snapshot
+from .ledger import Ledger
+from .locks import pid_alive
+from .tasks import (
+    TERMINAL,
+    TRANSITIONS,
+    VERIFIED_BY,
+    Limits,
+    Size,
+    State,
+    Task,
+    TaskError,
+    TaskStore,
+    TaskType,
+    escalate,
+)
+
+MAX_DIFF_CHARS = 120_000
+WORKING_STATES = frozenset({State.IMPLEMENTING, State.CHECKING, State.QA, State.QA_FAILED})
+CONTINUE_NOTE = "Continue the plan: check what is already done, then finish the rest."
+RUNNER_TOKEN_ENV = "MOBILE_HARNESS_RUNNER_TOKEN"
+
+
+class HarnessError(RuntimeError):
+    """A problem the user or the Lead can act on; the message says how."""
+
+
+@dataclass
+class StepResult:
+    ok: bool
+    message: str
+    state: str | None = None
+    data: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class Harness:
+    root: Path
+    paths: ProjectPaths
+    cfg: dict[str, Any]
+    store: TaskStore
+    ledger: Ledger
+    log: DebugLog
+    health: Health
+    registry: dict[str, Provider]
+    limits: Limits
+
+    @classmethod
+    def open(
+        cls,
+        start: Path | None = None,
+        *,
+        registry: dict[str, Provider] | None = None,
+        require_setup: bool = True,
+    ) -> Harness:
+        root = find_project_root(start)
+        if root is None:
+            raise HarnessError("Not inside a git repository. Run this from your app's folder.")
+        paths = ProjectPaths(root)
+        if require_setup and not paths.config.exists():
+            raise HarnessError("This project is not set up yet. Run: mobile-harness setup project")
+        cfg = config.effective(config.load_global(), config.load_project(paths))
+        debug = cfg.get("debug", {})
+        return cls(
+            root=root,
+            paths=paths.ensure(),
+            cfg=cfg,
+            store=TaskStore(paths),
+            ledger=Ledger(paths.dir / "usage.jsonl"),
+            log=DebugLog(
+                paths.debug,
+                enabled=bool(debug.get("enabled", True)),
+                retention_days=int(debug.get("retention_days", 14)),
+            ),
+            health=Health(),
+            registry=registry or REGISTRY,
+            limits=Limits.from_config(cfg),
+        )
+
+    # ---- small helpers ---------------------------------------------------------------
+
+    def folder(self, task: Task) -> Path:
+        return self.store.folder(task)
+
+    def save_json(self, task: Task, name: str, data: Any) -> None:
+        path = self.folder(task) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    def load_json(self, task: Task, name: str) -> Any:
+        path = self.folder(task) / name
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+    def read_text(self, task: Task, name: str) -> str:
+        path = self.folder(task) / name
+        return path.read_text(encoding="utf-8") if path.exists() else ""
+
+    def move(self, task: Task, target: State, note: str = "", tree: str | None = None) -> None:
+        before = task.state
+        self.store.move(task, target, self.limits, tree=tree, note=note)
+        self.log.event("transition", task=task.id, frm=str(before), to=str(target), note=note)
+
+    def block(self, task: Task, reason: str) -> StepResult:
+        """Stop and hand the task to the user. Moves to BLOCKED when that move is legal."""
+        if task.state in TERMINAL:
+            return StepResult(False, f"Task {task.id} is {task.state}.", str(task.state))
+        if State.BLOCKED in TRANSITIONS[task.state]:
+            self.move(task, State.BLOCKED, note=reason)
+        else:
+            self.log.event("stopped", task=task.id, state=str(task.state), reason=reason[:500])
+        return StepResult(False, f"Task {task.id} needs the user: {reason}", str(task.state))
+
+    def platforms(self) -> list[str]:
+        configured = self.cfg.get("project", {}).get("platforms") or []
+        return list(configured) or detect(self.root).platforms
+
+    def project_rules(self) -> str:
+        return (
+            self.paths.rules.read_text(encoding="utf-8")
+            if self.paths.rules.exists()
+            else "(none yet)"
+        )
+
+    def understanding(self, limit: int = 6000) -> str:
+        if not self.paths.understanding.exists():
+            return "(not scanned yet; read the code)"
+        return self.paths.understanding.read_text(encoding="utf-8")[:limit]
+
+    def budget_left(self, task: Task) -> int:
+        budget = int(self.cfg.get("budget", {}).get(str(task.size), 400_000))
+        extra = sum(int(d.get("tokens", 0)) for d in task.decisions if d["what"] == "budget")
+        return budget + extra - self.ledger.total(task.id).billable_tokens
+
+    def run_agent(
+        self,
+        task: Task,
+        role: str,
+        prompt: str,
+        *,
+        write: bool = False,
+        author_vendor: str | None = None,
+    ) -> RoleOutcome:
+        runs = self.paths.dir / "runs" / task.id
+        number = len(list(runs.glob(f"{role}-*"))) + 1 if runs.exists() else 1
+        work = runs / f"{role}-{number}"
+        previous = task.agents.get(role, {})
+
+        def make_call(provider: str) -> AgentCall:
+            return AgentCall(
+                role=role,
+                prompt=prompt,
+                cwd=self.root,
+                work_dir=work,
+                write=write,
+                model=model_for(self.cfg, provider, role, str(task.size)),
+                schema=ROLE_SCHEMAS[role],
+                resume=previous.get("session") if previous.get("provider") == provider else None,
+                timeout_s=float(self.cfg.get("limits", {}).get("agent_timeout_min", 30)) * 60,
+                env={"MOBILE_HARNESS_ROLE": role, "MOBILE_HARNESS_TASK": task.id},
+            )
+
+        outcome = run_role(
+            role,
+            make_call,
+            self.cfg,
+            registry=self.registry,
+            health=self.health,
+            ledger=self.ledger,
+            log=self.log,
+            task_id=task.id,
+            author_vendor=author_vendor,
+        )
+        if outcome.result is not None and outcome.result.ok:
+            task.agents[role] = {
+                "provider": outcome.result.provider,
+                "session": outcome.result.session_id,
+            }
+        return outcome
+
+
+# ---- starting a task -------------------------------------------------------------------
+
+
+def start_task(
+    h: Harness,
+    title: str,
+    request: str,
+    task_type: TaskType,
+    size: Size,
+    *,
+    on_dirty: str | None = None,
+    pr: int | None = None,
+) -> StepResult:
+    if (active := h.store.active()) is not None:
+        return StepResult(
+            False,
+            f"Task {active.id} is still {active.state}. Finish it, or cancel it with "
+            "`mobile-harness task cancel`.",
+            str(active.state),
+        )
+    snapshot.ensure_excluded(h.root)
+    head = snapshot.head(h.root)
+    tree = snapshot.write_tree(h.root)
+    head_tree = (
+        snapshot.git(h.root, "rev-parse", f"{head}^{{tree}}").stdout.strip()
+        if head
+        else snapshot.EMPTY_TREE
+    )
+    dirty = [c.path for c in snapshot.changed_files(h.root, head_tree, tree)]
+    if dirty and task_type != TaskType.REVIEW and on_dirty != "continue":
+        if on_dirty == "abort":
+            return StepResult(False, "Stopped. Nothing was started.")
+        listed = ", ".join(dirty[:5]) + (f" and {len(dirty) - 5} more" if len(dirty) > 5 else "")
+        return StepResult(
+            False,
+            f"You have uncommitted changes in {len(dirty)} file(s): {listed}.\n"
+            "Ask the user: continue on top of them (they stay theirs; a rollback never touches "
+            "them), or stop so they can commit or stash first.\n"
+            "Then run the same command with `--on-dirty continue`, or stop.",
+            data={"dirty": dirty},
+        )
+    task = h.store.create(title, request, task_type, size)
+    task.base_head, task.base_tree, task.agent_tree = head, tree, tree
+    if dirty:
+        task.record_decision("continue_on_top", files=len(dirty))
+    if pr is not None:
+        diff = proc.run(["gh", "pr", "diff", str(pr)], cwd=h.root, timeout=120)
+        if not diff.ok:
+            h.store.move(task, State.CANCELLED, h.limits, note="could not read the PR")
+            return StepResult(False, f"Could not read pull request #{pr}: {diff.stderr.strip()}")
+        (h.folder(task) / "review.diff").write_text(diff.stdout, encoding="utf-8")
+        task.record_decision("review_pr", pr=pr)
+    elif task_type == TaskType.REVIEW:
+        local = snapshot.diff(h.root, head_tree, tree)
+        if not local.strip():
+            h.store.move(task, State.CANCELLED, h.limits, note="nothing to review")
+            return StepResult(False, "Nothing to review: no changes since the last commit.")
+        (h.folder(task) / "review.diff").write_text(local, encoding="utf-8")
+    h.store.save(task)
+    h.log.event("transition", task=task.id, frm=None, to=str(task.state), note="created")
+    if task_type == TaskType.QUESTION:
+        h.move(task, State.CLOSED, note="questions are answered by the Lead directly")
+        return StepResult(True, "Questions need no task: answer from the code directly.")
+    nxt = (
+        "mobile-harness task step plan"
+        if task.size != Size.S and task_type not in (TaskType.REVIEW,)
+        else "mobile-harness task run --background"
+    )
+    return StepResult(
+        True,
+        f"Started task {task.id} ({task.type}, size {task.size}).\nNext: {nxt}",
+        str(task.state),
+        {"task": task.id},
+    )
+
+
+# ---- planning --------------------------------------------------------------------------
+
+
+def plan_problems(data: dict[str, Any]) -> list[str]:
+    """Zero-token plan check: the plan must be complete and traceable."""
+    problems = []
+    if not data.get("you_asked"):
+        problems.append("you_asked is empty: restate the user's request as bullets.")
+    acceptance = {a["id"] for a in data.get("acceptance", [])}
+    if not acceptance:
+        problems.append("There are no acceptance criteria.")
+    if not data.get("steps"):
+        problems.append("There are no steps.")
+    used: set[int] = set()
+    for step in data.get("steps", []):
+        if not step.get("acs"):
+            problems.append(f"Step {step['n']} serves no acceptance criterion.")
+        unknown = set(step.get("acs", [])) - acceptance
+        if unknown:
+            problems.append(f"Step {step['n']} points to unknown criteria {sorted(unknown)}.")
+        used |= set(step.get("acs", []))
+    for missing in sorted(acceptance - used):
+        problems.append(f"AC{missing} is not covered by any step.")
+    return problems
+
+
+def plan_step(h: Harness) -> StepResult:
+    task = h.store.require_active()
+    if task.state not in (State.CREATED, State.CHANGE_REQUESTED, State.BLOCKED, State.PLANNING):
+        return StepResult(False, f"Task {task.id} is {task.state}; nothing to plan now.")
+    if h.budget_left(task) <= 0:
+        return h.block(task, BUDGET_MESSAGE)
+    if task.state != State.PLANNING:
+        h.move(task, State.PLANNING)
+    final_round = task.counters["question_rounds"] >= h.limits.question_rounds
+    prompt = render(
+        "planner",
+        platforms=", ".join(h.platforms()) or "mobile",
+        request=task.request,
+        understanding=h.understanding(),
+        rules=h.project_rules(),
+        answers=h.read_text(task, "answers.md") or "(none)",
+        round=task.counters["question_rounds"] + 1,
+        max_rounds=h.limits.question_rounds,
+    )
+    if final_round:
+        prompt += "\n\nThis is the last round: do not ask questions; state assumptions and plan."
+    outcome = h.run_agent(task, "planner", prompt)
+    if not outcome.ok:
+        return h.block(task, outcome.explain())
+    data = outcome.result.data or {}
+    h.store.save(task)
+    if data.get("status") == "questions" and data.get("questions") and not final_round:
+        h.save_json(task, f"questions-{task.counters['question_rounds'] + 1}.json", data)
+        h.move(task, State.AWAITING_ANSWERS)
+        return StepResult(
+            True, report.questions(task, data, h.limits.question_rounds), str(task.state), data
+        )
+    if data.get("status") == "blocked":
+        return h.block(task, data.get("blocked_reason") or "the Planner could not plan this task")
+    problems = plan_problems(data)
+    if problems:
+        fix = "Your plan has these gaps. Return the corrected plan:\n- " + "\n- ".join(problems)
+        outcome = h.run_agent(task, "planner", fix)
+        if outcome.ok and outcome.result.data:
+            data = outcome.result.data
+            problems = plan_problems(data)
+    task.add_receipt("plan_check", "-", "FAIL" if problems else "PASS", problems=problems)
+    h.save_json(task, "plan.json", data)
+    order = [Size.S, Size.M, Size.L]
+    suggested = data.get("suggested_size")
+    if suggested in order and order.index(Size(suggested)) > order.index(task.size):
+        escalate(task, f"the Planner rated it {suggested}", Size(suggested))
+    h.move(task, State.PLAN_READY)
+    message = report.plan(task, data)
+    if problems:
+        message += "\n\nPlan check found gaps the Planner could not fix:\n- " + "\n- ".join(
+            problems
+        )
+        message += "\nAsk the user to revise the plan (`mobile-harness task revise -`)."
+    return StepResult(not problems, message, str(task.state), data)
+
+
+BUDGET_MESSAGE = (
+    "the token budget for this task is used up. The user can add more "
+    "with `mobile-harness task budget <tokens>`."
+)
+
+
+def answer(h: Harness, text: str) -> StepResult:
+    task = h.store.require_active()
+    if task.state != State.AWAITING_ANSWERS:
+        return StepResult(False, f"Task {task.id} is {task.state}, not waiting for answers.")
+    previous = h.read_text(task, "answers.md")
+    entry = f"Round {task.counters['question_rounds']} answers:\n{text.strip()}\n"
+    (h.folder(task) / "answers.md").write_text(previous + entry + "\n", encoding="utf-8")
+    task.record_decision("answers", round=task.counters["question_rounds"])
+    h.move(task, State.PLANNING)
+    return StepResult(True, "Saved. Next: mobile-harness task run --background", str(task.state))
+
+
+def approve_plan(h: Harness) -> StepResult:
+    task = h.store.require_active()
+    if task.state != State.PLAN_READY:
+        return StepResult(False, f"Task {task.id} is {task.state}; there is no plan to approve.")
+    task.record_decision("plan_approved", version=task.counters["plan_version"])
+    h.move(task, State.APPROVED)
+    return StepResult(
+        True, "Plan approved. Next: mobile-harness task run --background", str(task.state)
+    )
+
+
+def revise_plan(h: Harness, feedback: str) -> StepResult:
+    task = h.store.require_active()
+    if task.state not in (State.PLAN_READY, State.BLOCKED):
+        return StepResult(False, f"Task {task.id} is {task.state}; there is no plan to revise.")
+    previous = h.read_text(task, "answers.md")
+    entry = f"Feedback on plan v{task.counters['plan_version']}:\n{feedback.strip()}\n"
+    (h.folder(task) / "answers.md").write_text(previous + entry + "\n", encoding="utf-8")
+    task.record_decision("revise_plan", text=feedback.strip()[:500])
+    h.move(task, State.PLANNING, note="user asked for changes")
+    return StepResult(True, "Saved. Next: mobile-harness task run --background", str(task.state))
+
+
+# ---- implementing and checking -----------------------------------------------------------
+
+
+def _plan_text(h: Harness, task: Task) -> str:
+    data = h.load_json(task, "plan.json")
+    if not data:
+        return f"No written plan (small task). Do exactly this:\n{task.request}"
+    lines = ["Steps:"] + [
+        f"{s['n']}. {s['text']} (files: {', '.join(s['files'])})" for s in data.get("steps", [])
+    ]
+    lines += ["", "Acceptance criteria:"]
+    lines += [
+        f"AC{a['id']}. {a['text']} (evidence: {a['evidence']})" for a in data.get("acceptance", [])
+    ]
+    if data.get("assumptions"):
+        lines += ["", "Assumptions:"] + [f"- {a}" for a in data["assumptions"]]
+    lines += ["", "The user's request, for reference:", task.request]
+    return "\n".join(lines)
+
+
+def implement_step(h: Harness, fix: list[str] | None = None) -> StepResult:
+    task = h.store.require_active()
+    if h.budget_left(task) <= 0:
+        return h.block(task, BUDGET_MESSAGE)
+    if task.state != State.IMPLEMENTING:
+        h.move(task, State.IMPLEMENTING, note="fixing" if fix else "")
+    pending_path = h.folder(task) / "pending-fix.json"
+    if pending_path.exists():
+        fix = [*(fix or []), *json.loads(pending_path.read_text(encoding="utf-8"))]
+        pending_path.unlink()
+    fix_section = ""
+    if fix:
+        fix_section = "## Fix these first\n\n" + "\n".join(f"- {item}" for item in fix)
+    prompt = render(
+        "implementer",
+        platforms=", ".join(h.platforms()) or "mobile",
+        plan=_plan_text(h, task),
+        rules=h.project_rules(),
+        fix_section=fix_section,
+    )
+    before = snapshot.write_tree(h.root)
+    outcome = h.run_agent(task, "implementer", prompt, write=True)
+    after = snapshot.write_tree(h.root)
+    changed = [c.path for c in snapshot.changed_files(h.root, before, after)]
+    task.agent_files = sorted(set(task.agent_files) | set(changed))
+    task.agent_tree = after
+    h.log.event("snapshot", task=task.id, before=before, after=after, files=len(changed))
+    if outcome.result is not None:
+        h.save_json(
+            task,
+            f"implementer-{len(list(h.folder(task).glob('implementer-*'))) + 1}.json",
+            outcome.result.data or {"text": outcome.result.text},
+        )
+    h.store.save(task)
+    if not outcome.ok:
+        return h.block(task, outcome.explain())
+    data = outcome.result.data or {}
+    if data.get("status") == "cannot" or (not changed and not fix and not task.agent_files):
+        reason = "; ".join(data.get("could_not", [])) or data.get("summary") or "no files changed"
+        return h.block(task, f"the Implementer could not do it: {reason}")
+    h.move(task, State.CHECKING)
+    note = (
+        f" It could not do everything: {'; '.join(data['could_not'])}"
+        if data.get("could_not")
+        else ""
+    )
+    return StepResult(
+        True, f"Implemented ({len(changed)} files changed).{note}", str(task.state), data
+    )
+
+
+def _android_checks(
+    h: Harness, task: Task, changed: list[str]
+) -> android_checks.CheckResult | None:
+    project = android_project.load(h.root)
+    if project is None:
+        return None
+    checks_cfg = h.cfg.get("checks", {})
+    done = checks_cfg.get("definition_of_done", ["compile", "lint", "impacted_tests", "detectors"])
+    plan = android_checks.plan_checks(
+        project,
+        changed,
+        h.cfg.get("project", {}).get("variant", "debug"),
+        tests="impacted_tests" in done,
+        lint="lint" in done,
+    )
+    timeout = float(h.cfg.get("limits", {}).get("build_timeout_min", 20)) * 60
+    return android_checks.run_checks(h.root, plan, timeout_s=timeout)
+
+
+def check_step(h: Harness) -> StepResult:
+    """Zero-token gates on the current snapshot: build checks and detectors."""
+    task = h.store.require_active()
+    if task.state != State.CHECKING:
+        return StepResult(False, f"Task {task.id} is {task.state}; nothing to check now.")
+    tree = snapshot.write_tree(h.root)
+    base = task.base_tree or snapshot.EMPTY_TREE
+    changed = [c.path for c in snapshot.changed_files(h.root, base, tree)]
+    gradle = _android_checks(h, task, changed) if "android" in h.platforms() else None
+    findings = run_all(h.root, base, tree)
+    if "android" in h.platforms():
+        findings += android_checks.strings_parity(build_context(h.root, base, tree))
+    waived = {d["item"] for d in task.decisions if d["what"] == "waive"}
+    critical = [
+        f
+        for f in findings
+        if f.severity == Severity.CRITICAL and f"{f.detector}:{f.where()}" not in waived
+    ]
+    for finding in findings:
+        if finding.escalate and task.size == Size.S:
+            escalate(task, f"{finding.detector}: {finding.message}")
+    gradle_status = gradle.status if gradle else "SKIPPED"
+    if gradle_status == "ENVIRONMENT":
+        status = "ENVIRONMENT"
+    elif gradle_status == "FAIL" or critical:
+        status = "FAIL"
+    else:
+        status = "PASS"
+    problems = [p.short() for p in gradle.problems] if gradle else []
+    problems += [f"[{f.detector}] {f.where()}: {f.message} {f.hint}".strip() for f in critical]
+    h.save_json(task, "findings.json", [asdict(f) for f in findings])
+    task.add_receipt(
+        "checks",
+        tree,
+        status,
+        gradle=gradle_status,
+        problems=problems[:50],
+        tasks=gradle.plan.tasks if gradle else [],
+    )
+    h.store.save(task)
+    h.log.event(
+        "check",
+        task=task.id,
+        status=status,
+        gradle=gradle_status,
+        critical=len(critical),
+        findings=len(findings),
+    )
+    summary = gradle.summary() if gradle else "No build checks for this platform yet."
+    message = f"Checks: {status}.\n{summary}"
+    if critical:
+        message += "\nCritical findings:\n" + report.findings_text(critical)
+    return StepResult(status == "PASS", message, status, {"problems": problems, "tree": tree})
+
+
+# ---- QA ----------------------------------------------------------------------------------
+
+
+def _diff_for_review(h: Harness, task: Task, tree: str) -> str:
+    stored = h.read_text(task, "review.diff")
+    diff = stored or snapshot.diff(h.root, task.base_tree or snapshot.EMPTY_TREE, tree)
+    diff = redact(diff)
+    if len(diff) > MAX_DIFF_CHARS:
+        diff = diff[:MAX_DIFF_CHARS] + "\n... (diff cut here: read the remaining files directly)"
+    return diff
+
+
+def qa_step(h: Harness) -> StepResult:
+    task = h.store.require_active()
+    if task.state == State.CREATED and task.type == TaskType.REVIEW:
+        h.move(task, State.QA)
+    if task.state != State.QA:
+        return StepResult(False, f"Task {task.id} is {task.state}; nothing to review now.")
+    if h.budget_left(task) <= 0:
+        return h.block(task, BUDGET_MESSAGE)
+    tree = snapshot.write_tree(h.root)
+    plan_data = h.load_json(task, "plan.json") or {}
+    findings = h.load_json(task, "findings.json") or []
+    checks = task.latest_receipt("checks")
+    checks_text = (
+        f"Build checks: {checks['status']} on this exact snapshot."
+        if checks and checks["tree"] == tree
+        else "No build checks were run on this snapshot."
+    )
+    if checks and checks.get("problems"):
+        checks_text += "\n" + "\n".join(f"- {p}" for p in checks["problems"][:20])
+    author = task.agents.get("implementer", {}).get("provider")
+    prompt = render(
+        "qa",
+        you_asked="\n".join(f"- {x}" for x in plan_data.get("you_asked", [])) or task.request,
+        acceptance="\n".join(
+            f"AC{a['id']}. {a['text']} (evidence: {a['evidence']})"
+            for a in plan_data.get("acceptance", [])
+        )
+        or "No written criteria (small task): check that the request is fully done.",
+        checks=checks_text,
+        findings="\n".join(
+            f"- [{f['severity']}] {f['file']}:{f.get('line') or ''} {f['message']}"
+            for f in findings
+        )
+        or "None.",
+        diff=_diff_for_review(h, task, tree),
+    )
+    outcome = h.run_agent(task, "qa", prompt, author_vendor=VENDOR.get(author or ""))
+    if not outcome.ok:
+        return h.block(task, outcome.explain())
+    data = outcome.result.data or {}
+    verdict = data.get("verdict", "FAIL")
+    unsupported = [
+        f
+        for f in data.get("findings", [])
+        if f["severity"] in ("critical", "major") and not (f.get("file") and f.get("repro"))
+    ]
+    if unsupported and verdict == "PASS":
+        verdict = "CONCERNS"
+    round_number = task.counters["qa_rounds"] + 1
+    h.save_json(task, f"qa-{round_number}.json", data)
+    h.save_json(task, "qa.json", data)
+    task.add_receipt(
+        "qa", tree, verdict, provider=outcome.provider, same_vendor=outcome.same_vendor_review
+    )
+    h.store.save(task)
+    if verdict == "FAIL" and task.type != TaskType.REVIEW:
+        h.move(task, State.QA_FAILED)
+    else:
+        h.move(task, State.REVIEW_READY, tree=tree)
+    lines = [f"QA ({outcome.provider}): {verdict}. {data.get('summary', '')}".strip()]
+    lines += [
+        f"- [{f['severity']}] {f['file']}:{f.get('line') or '?'} {f['problem']}"
+        for f in data.get("findings", [])
+    ]
+    return StepResult(verdict != "FAIL", "\n".join(lines), str(task.state), data)
+
+
+# ---- the whole pipeline -------------------------------------------------------------------
+
+
+def _qa_fixes(qa: dict[str, Any]) -> list[str]:
+    fixes = [
+        f"[QA {f['severity']}] {f['file']}:{f.get('line') or '?'} {f['problem']} "
+        f"(repro: {f['repro']})"
+        for f in qa.get("findings", [])
+    ]
+    fixes += [
+        f"AC{a['id']} failed: {a['evidence']}"
+        for a in qa.get("acceptance", [])
+        if a["status"] == "failed"
+    ]
+    return fixes
+
+
+def _pipeline_step(h: Harness, task: Task) -> StepResult | None:
+    """Run the next step for the task's state. None means the task needs the user."""
+    state = task.state
+    changes_code = task.type not in (TaskType.REVIEW, TaskType.QUESTION)
+    if state == State.PLANNING or (state == State.CREATED and task.size != Size.S and changes_code):
+        return plan_step(h)
+    if state in (State.APPROVED, State.CHANGE_REQUESTED) or (
+        state == State.CREATED and task.size == Size.S and changes_code
+    ):
+        fix = [h.read_text(task, "change-request.md")] if state == State.CHANGE_REQUESTED else None
+        return implement_step(h, fix)
+    if state == State.IMPLEMENTING:
+        return implement_step(h, [CONTINUE_NOTE])
+    if state == State.CHECKING:
+        result = check_step(h)
+        task = h.store.require_active()
+        if result.state == "ENVIRONMENT":
+            return h.block(
+                task,
+                "the build failed for a reason outside the code. Run `mobile-harness doctor`.\n"
+                + result.message,
+            )
+        if result.ok:
+            target = State.REVIEW_READY if task.size == Size.S else State.QA
+            h.move(task, target, tree=result.data["tree"])
+            return result
+        if task.counters["build_fix_attempts"] < h.limits.build_fix_attempts:
+            fixed = implement_step(h, result.data.get("problems") or [result.message])
+            return StepResult(fixed.ok, f"{result.message}\n{fixed.message}", fixed.state)
+        return h.block(
+            task,
+            f"the checks still fail after {h.limits.build_fix_attempts} fixes.\n{result.message}",
+        )
+    if state == State.QA or (state == State.CREATED and task.type == TaskType.REVIEW):
+        return qa_step(h)
+    if state == State.QA_FAILED:
+        if task.counters["qa_rounds"] >= h.limits.qa_rounds:
+            return h.block(
+                task,
+                f"QA failed {h.limits.qa_rounds + 1} times. The user decides: try again, "
+                "waive it, change the plan, or roll back.",
+            )
+        qa = h.load_json(task, "qa.json") or {}
+        return implement_step(h, _qa_fixes(qa) or ["QA failed; see qa.json"])
+    return None
+
+
+def run_pipeline(h: Harness) -> StepResult:
+    """Run the team until the task needs the user: questions, a plan, review, or a block."""
+    task = h.store.require_active()
+    if not claim_runner(h, task):
+        return StepResult(
+            True,
+            "The team is already working on this task. Next: mobile-harness task status --wait 480",
+            str(task.state),
+        )
+    messages: list[str] = []
+    try:
+        for _ in range(40):
+            task = h.store.require_active()
+            try:
+                result = _pipeline_step(h, task)
+            except TaskError as exc:
+                messages.append(str(exc))
+                break
+            if result is None:
+                break
+            messages.append(result.message)
+            current = h.store.active()
+            if current is None or (not result.ok and current.state != State.QA_FAILED):
+                break
+    except Exception as exc:  # a bug must not leave the task stuck in a working state
+        h.log.event("error", task=task.id, error=repr(exc), trace=traceback.format_exc()[-4000:])
+        current = h.store.active()
+        if current is not None:
+            stopped = h.block(
+                current,
+                f"mobile-harness hit an unexpected error ({exc}). "
+                "`mobile-harness debug report` makes a report for the maintainers.",
+            )
+            messages.append(stopped.message)
+    finally:
+        release_runner(h, task)
+    task = h.store.active() or h.store.get(task.id)
+    messages.append(next_hint(task, working=False))
+    return StepResult(
+        task.state not in (State.BLOCKED, State.CANCELLED),
+        "\n\n".join(m for m in messages if m),
+        str(task.state),
+    )
+
+
+# ---- running in the background ----------------------------------------------------------
+
+
+def runner_file(h: Harness, task: Task) -> Path:
+    return h.folder(task) / "runner.json"
+
+
+def _runner_info(h: Harness, task: Task) -> dict[str, Any] | None:
+    path = runner_file(h, task)
+    try:
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    except (OSError, ValueError):
+        return None
+
+
+def runner_alive(h: Harness, task: Task) -> bool:
+    info = _runner_info(h, task)
+    try:
+        return info is not None and pid_alive(int(info["pid"]))
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def claim_runner(h: Harness, task: Task) -> bool:
+    """Mark this process as the task's runner. False if another live process has it."""
+    info = _runner_info(h, task)
+    mine = (
+        info is not None
+        and info.get("token")
+        and info.get("token") == os.environ.get(RUNNER_TOKEN_ENV)
+    )
+    if info is not None and not mine and runner_alive(h, task):
+        return int(info["pid"]) == os.getpid()
+    runner_file(h, task).write_text(
+        json.dumps({"pid": os.getpid(), "started": time.time()}), encoding="utf-8"
+    )
+    return True
+
+
+def release_runner(h: Harness, task: Task) -> None:
+    for base in (h.store.active_dir, h.store.done_dir):
+        path = base / task.id / "runner.json"
+        try:
+            info = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+            if int(info.get("pid", -1)) == os.getpid():
+                path.unlink()
+        except (OSError, ValueError, KeyError):
+            continue
+
+
+def stop_runner(h: Harness, task: Task) -> bool:
+    """Stop the background team (and the agent it is running). True if one was running."""
+    info = _runner_info(h, task)
+    if info is None or not runner_alive(h, task) or int(info["pid"]) == os.getpid():
+        runner_file(h, task).unlink(missing_ok=True)
+        return False
+    pid = int(info["pid"])
+    if sys.platform == "win32":
+        proc.run(["taskkill", "/PID", str(pid), "/T", "/F"], timeout=30)
+    else:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(pid, signal.SIGTERM)  # the runner leads its own process group
+        for _ in range(20):
+            if not pid_alive(pid):
+                break
+            time.sleep(0.5)
+        else:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(pid, signal.SIGKILL)
+    runner_file(h, task).unlink(missing_ok=True)
+    h.log.event("runner_stopped", task=task.id, pid=pid)
+    return True
+
+
+def start_background(h: Harness) -> StepResult:
+    task = h.store.require_active()
+    if runner_alive(h, task):
+        return StepResult(
+            True, "The team is already working. Next: mobile-harness task status --wait 480"
+        )
+    if task.state in (State.AWAITING_ANSWERS, State.PLAN_READY, State.REVIEW_READY):
+        return StepResult(False, next_hint(task, working=False), str(task.state))
+    log_path = h.folder(task) / "runner.log"
+    token = secrets.token_hex(8)
+    kwargs: dict[str, Any] = {}
+    if sys.platform == "win32":
+        kwargs["creationflags"] = 0x00000008 | 0x00000200  # DETACHED_PROCESS, NEW_PROCESS_GROUP
+    else:
+        kwargs["start_new_session"] = True
+    with log_path.open("a", encoding="utf-8") as log_file:
+        child = subprocess.Popen(  # noqa: S603 - our own module, no shell
+            [sys.executable, "-m", "mobile_harness", "task", "run"],
+            cwd=h.root,
+            stdin=subprocess.DEVNULL,
+            stdout=log_file,
+            stderr=subprocess.STDOUT,
+            env={**os.environ, RUNNER_TOKEN_ENV: token},
+            **kwargs,
+        )
+    runner_file(h, task).write_text(
+        json.dumps({"pid": child.pid, "token": token, "started": time.time()}), encoding="utf-8"
+    )
+    h.log.event("runner_started", task=task.id, pid=child.pid)
+    return StepResult(
+        True,
+        f"The team started on task {task.id}. Next: mobile-harness task status --wait 480",
+        str(task.state),
+    )
+
+
+def next_hint(task: Task, *, working: bool) -> str:
+    """What the Lead should do next, in one line."""
+    if working:
+        return "Next: mobile-harness task status --wait 480"
+    run = "Next: mobile-harness task run --background"
+    hints = {
+        State.CREATED: run,
+        State.PLANNING: run,
+        State.APPROVED: run,
+        State.CHANGE_REQUESTED: run,
+        State.AWAITING_ANSWERS: "Ask the user the Planner's questions (mobile-harness task show "
+        "questions), then save the answers: mobile-harness task answer -",
+        State.PLAN_READY: "Show the user the plan (mobile-harness task show plan) and ask them "
+        "to approve it or say what to change.",
+        State.REVIEW_READY: "Next: mobile-harness task report",
+        State.BLOCKED: "Tell the user why it stopped and ask what to do: try again "
+        "(mobile-harness task retry), change the plan, waive, roll back or cancel.",
+    }
+    if task.state in WORKING_STATES:
+        return "The team stopped before it finished (see runner.log in the task folder). " + run
+    return hints.get(task.state, "")
+
+
+def status(h: Harness, wait_s: float = 0) -> StepResult:
+    task = h.store.active()
+    if task is None:
+        return StepResult(True, "No active task.")
+    deadline = time.monotonic() + wait_s
+    while time.monotonic() < deadline and runner_alive(h, task):
+        time.sleep(2)
+        try:
+            task = h.store.get(task.id)
+        except TaskError:
+            break
+    task = h.store.get(task.id)
+    working = task.state not in TERMINAL and runner_alive(h, task)
+    lines = [
+        f"Task {task.id}: {task.state}{' (the team is working)' if working else ''}.",
+        f"Spent so far: {report.tokens(h.ledger.total(task.id))}.",
+    ]
+    if task.blocked_reason:
+        lines.append(f"Why it stopped: {task.blocked_reason}")
+    hint = next_hint(task, working=working)
+    if hint:
+        lines.append(hint)
+    return StepResult(True, "\n".join(lines), str(task.state))
+
+
+def retry(h: Harness) -> StepResult:
+    """The user asked to try again after a block: that loop gets its attempts back once."""
+    task = h.store.require_active()
+    if task.state != State.BLOCKED:
+        return StepResult(False, f"Task {task.id} is {task.state}, not stopped.")
+    origin = task.blocked_from or State.IMPLEMENTING
+    target = {State.CHECKING: State.CHECKING, State.QA: State.QA, State.PLANNING: State.PLANNING}
+    target_state = target.get(origin, State.IMPLEMENTING)
+    if origin == State.CREATED and task.size != Size.S:
+        target_state = State.PLANNING
+    if origin == State.CHECKING:
+        task.counters["build_fix_attempts"] = 0
+    if origin == State.QA_FAILED:
+        task.counters["qa_rounds"] = 0
+        fixes = _qa_fixes(h.load_json(task, "qa.json") or {}) or ["QA failed; see qa.json"]
+        h.save_json(task, "pending-fix.json", fixes)
+    if origin == State.CHANGE_REQUESTED:
+        h.save_json(task, "pending-fix.json", [h.read_text(task, "change-request.md")])
+    task.record_decision("retry", origin=str(origin))
+    h.move(task, target_state, note="the user asked to try again")
+    return StepResult(
+        True,
+        f"Task {task.id} is {target_state} again. Next: mobile-harness task run --background",
+        str(task.state),
+    )
+
+
+# ---- the user's decisions -----------------------------------------------------------------
+
+
+def review_report(h: Harness) -> StepResult:
+    task = h.store.require_active()
+    tree = snapshot.write_tree(h.root)
+    findings = [
+        Finding(**{**f, "severity": Severity(f["severity"])})
+        for f in (h.load_json(task, "findings.json") or [])
+    ]
+    text = report.review_pack(
+        task,
+        plan_data=h.load_json(task, "plan.json"),
+        qa_data=h.load_json(task, "qa.json"),
+        findings=findings,
+        diff_stat=snapshot.diff_stat(h.root, task.base_tree or snapshot.EMPTY_TREE, tree),
+        usage=h.ledger.total(task.id),
+        runs=h.ledger.runs(task.id),
+        current_tree=tree,
+    )
+    return StepResult(True, text, str(task.state))
+
+
+def tested(h: Harness, by: str) -> StepResult:
+    task = h.store.require_active()
+    if by not in VERIFIED_BY:
+        return StepResult(False, f"--by must be one of: {', '.join(VERIFIED_BY)}")
+    task.verified_by = by
+    task.record_decision("device_test", by=by)
+    h.store.save(task)
+    return StepResult(True, f"Recorded: device test by {by}.", str(task.state))
+
+
+def waive(h: Harness, item: str, reason: str) -> StepResult:
+    """The user accepts a risk: a critical finding (detector:file:line) or a failed QA."""
+    task = h.store.require_active()
+    if not reason.strip():
+        return StepResult(False, "A waiver needs the user's reason.")
+    task.record_decision("waive", item=item, reason=reason.strip())
+    h.store.save(task)
+    if item == "qa" and task.state in (State.QA_FAILED, State.BLOCKED):
+        tree = snapshot.write_tree(h.root)
+        task.add_receipt("qa", tree, "WAIVED", reason=reason.strip())
+        h.store.save(task)
+        h.move(task, State.REVIEW_READY, tree=tree, note="QA waived by the user")
+    return StepResult(True, f"Waived {item}: {reason.strip()}", str(task.state))
+
+
+def request_change(h: Harness, text: str) -> StepResult:
+    task = h.store.require_active()
+    (h.folder(task) / "change-request.md").write_text(text.strip() + "\n", encoding="utf-8")
+    previous = h.read_text(task, "answers.md")
+    entry = f"Change the user asked for after review:\n{text.strip()}\n\n"
+    (h.folder(task) / "answers.md").write_text(previous + entry, encoding="utf-8")
+    task.record_decision("change_request", text=text.strip()[:500])
+    h.move(task, State.CHANGE_REQUESTED)
+    return StepResult(True, "Saved. Next: mobile-harness task run --background", str(task.state))
+
+
+def close(
+    h: Harness, *, commit_message: str | None = None, on_my_responsibility: bool = False
+) -> StepResult:
+    task = h.store.require_active()
+    if task.state != State.REVIEW_READY:
+        return StepResult(False, f"Task {task.id} is {task.state}; it is not ready to close.")
+    if task.verified_by is None and task.type != TaskType.REVIEW:
+        return StepResult(
+            False,
+            "Ask the user whether they tested it on a device, then run "
+            "`mobile-harness task tested --by user` (or agent, not_tested).",
+        )
+    committed = ""
+    if commit_message:
+        allowed = bool(h.cfg.get("git", {}).get("allow_commit", False))
+        if not allowed and not on_my_responsibility:
+            return StepResult(
+                False,
+                "Commits are off for this project. If the user still wants "
+                "one, ask them to confirm it is on their responsibility, then add "
+                "--on-my-responsibility.",
+            )
+        if not allowed:
+            task.record_decision("commit_override", note="on the user's responsibility")
+        listed = snapshot.git(h.root, "ls-files", "-z", "--", *task.agent_files, check=False)
+        tracked = set(listed.stdout.split("\0")) if task.agent_files else set()
+        files = [f for f in task.agent_files if (h.root / f).exists() or f in tracked]
+        if not files:
+            return StepResult(False, "The agents changed no files, so there is nothing to commit.")
+        snapshot.git(h.root, "add", "-A", "--", *files)
+        result = snapshot.git(h.root, "commit", "-m", commit_message, "--", *files, check=False)
+        if not result.ok:
+            return StepResult(False, f"git commit failed: {result.stderr.strip()}")
+        committed = (
+            " Committed: " + snapshot.git(h.root, "rev-parse", "--short", "HEAD").stdout.strip()
+        )
+        task.record_decision("commit", message=commit_message)
+    h.move(task, State.CLOSED, tree=None)
+    return StepResult(True, f"Closed task {task.id}.{committed}", str(task.state))
+
+
+def rollback(h: Harness, *, dry_run: bool = False) -> StepResult:
+    task = h.store.active() or (h.store.finished()[-1] if h.store.finished() else None)
+    if task is None or not task.base_tree or not task.agent_tree:
+        return StepResult(False, "There is nothing to roll back.")
+    if not dry_run and task.state not in TERMINAL:
+        stop_runner(h, task)
+    result = snapshot.rollback(h.root, task.base_tree, task.agent_tree, dry_run=dry_run)
+    lines = [
+        f"{'Would restore' if dry_run else 'Restored'} {len(result.restored)} file(s) and "
+        f"{'would delete' if dry_run else 'deleted'} {len(result.deleted)} new file(s)."
+    ]
+    if result.conflicts:
+        lines.append(
+            "Left alone because you changed them after the agent: " + ", ".join(result.conflicts)
+        )
+    if not dry_run:
+        task.record_decision("rollback", files=len(result.restored) + len(result.deleted))
+        if task.state not in TERMINAL:
+            h.move(task, State.CANCELLED, note="rolled back")
+        else:
+            h.store.save(task)
+    return StepResult(result.clean, "\n".join(lines), str(task.state))
+
+
+def cancel(h: Harness) -> StepResult:
+    task = h.store.require_active()
+    stop_runner(h, task)
+    h.move(task, State.CANCELLED, note="cancelled by the user")
+    return StepResult(
+        True,
+        f"Cancelled task {task.id}. The files were not changed; "
+        "`mobile-harness task rollback` undoes the agents' changes.",
+    )
+
+
+def add_budget(h: Harness, tokens: int) -> StepResult:
+    task = h.store.require_active()
+    task.record_decision("budget", tokens=int(tokens))
+    h.store.save(task)
+    return StepResult(True, f"Added {tokens:,} tokens. Left now: {h.budget_left(task):,}.")
+
+
+def push(h: Harness, *, on_my_responsibility: bool = False) -> StepResult:
+    allowed = bool(h.cfg.get("git", {}).get("allow_push", False))
+    if not allowed and not on_my_responsibility:
+        return StepResult(
+            False,
+            "Pushing is off for this project. If the user still wants it, ask them to confirm "
+            "it is on their responsibility, then add --on-my-responsibility.",
+        )
+    branch = snapshot.git(h.root, "rev-parse", "--abbrev-ref", "HEAD", check=False).stdout.strip()
+    if branch in ("", "HEAD"):
+        return StepResult(False, "Not on a branch, so there is nothing to push.")
+    result = snapshot.git(h.root, "push", "-u", "origin", branch, check=False)
+    finished = h.store.finished()
+    task = h.store.active() or (finished[-1] if finished else None)
+    if task is not None:
+        what = "push" if allowed else "push_on_user_responsibility"
+        task.record_decision(what, branch=branch, ok=result.ok)
+        h.store.save(task)
+    h.log.event("push", branch=branch, ok=result.ok, override=not allowed)
+    if not result.ok:
+        return StepResult(False, f"git push failed: {(result.stderr or result.stdout).strip()}")
+    if task is not None and task.state in TERMINAL:
+        h.store.remove(task)  # the change lives in Git now; history.md keeps the summary
+    return StepResult(True, f"Pushed {branch} to origin.")
+
+
+def add_rule(h: Harness, text: str) -> StepResult:
+    """Save a lesson the user approved as a project rule that every agent reads."""
+    rule = " ".join(text.split())
+    if not rule:
+        return StepResult(False, "The rule is empty.")
+    path = h.paths.rules
+    current = (
+        path.read_text(encoding="utf-8")
+        if path.exists()
+        else "# Project rules\n\nRules the user approved. Every agent follows them.\n"
+    )
+    if f"- {rule}\n" in current:
+        return StepResult(True, "That rule is already saved.")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(current.rstrip("\n") + f"\n- {rule}\n", encoding="utf-8")
+    h.log.event("rule_added", rule=rule[:300])
+    return StepResult(True, f"Saved the rule: {rule}")
+
+
+def environment_summary() -> dict[str, Any]:
+    return {"python": sys.version.split()[0], "platform": sys.platform, "cwd": os.getcwd()}

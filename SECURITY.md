@@ -28,10 +28,12 @@ mitigation for confirmed high-severity issues within 14 days.
 | Destructive or external actions (store upload, Remote Config publish, push sends, `git push`) | Always blocked until **you** approve that exact command once |
 | Agents grading their own work | Reviewer must come from a different vendor; checks are run by the harness, not by the agent |
 | Agents gaming tests (editing tests, skipping, re-recording snapshots) | Test-tampering detector on every diff; snapshot updates need your approval |
-| Malicious skills or MCP servers | Allowlist only, pinned by commit and hash, scanned before install, diff shown on update |
+| Malicious skills or MCP servers | v0.1 installs none. MCP tools that send, publish, delete or push ask you first. Curated, pinned installs come in v0.2 |
 | Prompt injection from tickets, crash logs, design comments or web pages | Treated as data, never as instructions; no command is executed from them |
 | Untrusted code (someone else's pull request) | Reviewed from the diff only; nothing is checked out or run without your approval |
 | Telemetry | mobile-harness sends **nothing**. Third-party tools are installed with their telemetry turned off where they allow it |
 
 Hooks are guardrails, not a sandbox. mobile-harness combines them with each CLI's own
 sandbox and permission modes, so a single bypass does not open everything.
+
+The full model, with the known gaps of each release, is in [docs/safety.md](docs/safety.md).
