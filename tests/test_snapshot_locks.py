@@ -132,3 +132,19 @@ class LockTests(TempHomeTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RacyEditTests(TempHomeTestCase):
+    def test_same_size_edit_in_the_same_second_is_seen(self) -> None:
+        from mobile_harness.core import snapshot as snap
+
+        root = make_repo(self.tmp / "racy")
+        target = root / "Db.kt"
+        target.write_text("version = 1\n", encoding="utf-8")
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "init")
+        stamp = target.stat().st_mtime_ns
+        base = snap.write_tree(root)
+        target.write_text("version = 2\n", encoding="utf-8")  # same size
+        os.utime(target, ns=(stamp, stamp))  # and the same time, as on a fast machine
+        self.assertNotEqual(snap.write_tree(root), base)

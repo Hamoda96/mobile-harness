@@ -1,0 +1,142 @@
+# Concepts
+
+This page explains the ideas behind mobile-harness in the order you meet them.
+
+## The Lead and the team
+
+You talk to one agent, the **Lead**, in the CLI you already use: Claude Code, Codex or
+Antigravity. The Lead does not write the app's code. It starts tasks, shows you questions
+and plans, runs the team and reports back.
+
+The **team** has three roles. Each role has an ordered list of providers, and each
+provider can have a model per role and task size.
+
+| Role | What it does | Can edit files? |
+|---|---|---|
+| Planner | Reads the code, asks questions, writes the plan and its acceptance criteria | No |
+| Implementer | Changes the code to follow the approved plan | Yes |
+| QA | Reviews the change against the plan, blind to your chat | No |
+
+Read-only roles are read-only because the CLI itself is started in a read-only mode, not
+because a prompt asks them nicely.
+
+## Tasks
+
+Every request that changes code becomes a **task**. A project has at most one active
+task at a time. A task has a **type** and a **size**:
+
+| Type | Meaning |
+|---|---|
+| `feature` | New behaviour |
+| `bugfix` | A fix; the Planner looks for the root cause |
+| `upgrade` | A dependency, SDK or tool upgrade; always at least size M |
+| `review` | Review a diff or a pull request; no code changes |
+| `question` | Answered by the Lead directly; no task is kept |
+
+| Size | Flow |
+|---|---|
+| S | Implementer, then the zero-token gates, then the review report |
+| M, L | Planner (questions and plan), your approval, Implementer, gates, QA, review report |
+
+A small task grows to M on its own when a change hits a risk, for example a new
+permission, a database change or a dependency. The task then needs QA before review.
+
+## States
+
+The core enforces every move between states. An agent cannot skip a step.
+
+```mermaid
+stateDiagram-v2
+    [*] --> created
+    created --> planning: size M or L
+    created --> implementing: size S
+    created --> qa: review task
+    planning --> awaiting_answers: questions
+    awaiting_answers --> planning: your answers
+    planning --> plan_ready
+    plan_ready --> approved: you approve
+    plan_ready --> planning: you ask for changes
+    approved --> implementing
+    implementing --> checking
+    checking --> implementing: checks failed (max 3 fixes)
+    checking --> qa: checks passed (M, L)
+    checking --> review_ready: checks passed (S)
+    qa --> qa_failed: FAIL
+    qa_failed --> implementing: fix (max 2 rounds)
+    qa --> review_ready: PASS or CONCERNS
+    review_ready --> change_requested: you want a change
+    change_requested --> implementing
+    review_ready --> closed: you close it
+    closed --> [*]
+```
+
+Any working state can move to **blocked** when the team needs you: a limit was reached,
+no provider could run, or the budget ran out. You decide what happens next: try again,
+change the plan, waive a finding, roll back or cancel.
+
+## Snapshots and receipts
+
+The harness never commits while agents work. Instead it takes a **snapshot**: the hash of
+your working tree, written with a temporary git index. Your branch, your index and your
+stash are never touched.
+
+Every check and every review produces a **receipt** bound to the snapshot it saw. If a
+single file changes after a check, that receipt no longer counts and the check runs again.
+An agent saying "all tests pass" counts for nothing; only receipts do.
+
+## Gates
+
+**Zero-token gates** run outside any model, so they cost no tokens:
+
+- the build checks of the platform (on Android: compile, lint and impacted unit tests),
+- the **detectors**, which read the diff: test tampering, store impact, data migrations,
+  the stack lock (a second library for the same job), secrets, hardcoded UI text, design
+  system colours, right-to-left layout, and missing translations.
+
+A **critical** finding fails the gate. The Implementer gets the problems and fixes them,
+up to three times. You can also **waive** a finding, with a reason that is kept.
+
+## QA
+
+QA reads the plan's acceptance criteria, the gate results and the diff. It does not see
+your conversation, so it judges the change on its own. Its verdict is one of:
+
+| Verdict | Meaning |
+|---|---|
+| PASS | Every criterion has evidence |
+| CONCERNS | Acceptable, with notes you should read |
+| FAIL | Something is wrong; it goes back to the Implementer, up to two rounds |
+| WAIVED | You accepted a failed review, with a reason |
+
+If QA says PASS but lists a critical or major finding without a file and steps to
+reproduce, the verdict is lowered to CONCERNS so that you read it. QA runs on a different
+vendor than the Implementer whenever one is allowed. When it cannot, the report says so.
+
+## The review pack
+
+When a task is ready, `mobile-harness task report` prints the **review pack**: what you
+asked, what changed, each acceptance criterion with its evidence (✓ verified,
+⚠ unverified, ✗ failed), findings, waivers, tokens spent, and what to test on your
+device. You test the change, then decide: close, commit, push, ask for a change, or roll
+back.
+
+## Budgets, limits and fallback
+
+- Each task has a **token budget** by size. When it runs out the task stops and asks you.
+- **Limits** cap question rounds (3), fix attempts after failed checks (3) and QA rounds (2).
+- When a provider hits a usage limit, a rate limit, an outage or a sign-in problem, the
+  role moves to the next provider you allowed. The failing provider rests until its reset
+  time. Other errors stop the task instead of being hidden.
+
+## Approvals
+
+Some actions are yours alone: pushing, committing, rolling back, waiving, raising a
+budget, changing settings, and anything that leaves your machine (store uploads, deploys,
+sending messages). The guard asks you first. In Claude Code you answer the usual
+permission prompt. For Codex and Antigravity the action is blocked with an approval id,
+and you run `mobile-harness approve <id>` in your own terminal. Each approval works once.
+
+## Lessons become rules
+
+When you correct the team, the Lead proposes one short rule. If you agree, it is saved in
+`.mobile-harness/rules.md`, and every agent reads it in every later task.

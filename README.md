@@ -44,8 +44,8 @@ review, or the Arabic layout breaks.
 | 🧾 **Evidence-first QA** | Every acceptance criterion gets a test, a screenshot, a log or a check. The report shows what was verified ✓ and what was not ⚠. |
 | 🔐 **Safety guard on every agent** | Native hooks in all three CLIs: no reading secrets, no store uploads, no pushes and no destructive commands without your one-time approval. |
 | ⛽ **Quota-aware fallback** | When a vendor hits its limit, the role moves to the next vendor you allowed, and resumes from the task file. |
-| 🏛️ **Architecture-aware** | Detects your architecture (MVVM, MVI, Bloc, TCA…), keeps legacy code in its existing style, and offers official options for new projects. |
-| 🧩 **Official tools, curated** | Installs each platform's official agent skills and MCP servers, pinned, scanned and with telemetry off. |
+| 🏛️ **Architecture-aware** | Scans your project once (modules, UI toolkit, ViewModels or MVI, libraries) and every agent reads it. Legacy code keeps its existing style. |
+| 📏 **Rules that stick** | When you correct the team, the lead proposes one short project rule. Once you agree, every agent follows it in every task. |
 
 ## How a task flows
 
@@ -71,16 +71,20 @@ flowchart LR
 - **Small tasks** skip the Planner and QA, unless the change hits a risk trigger (a schema, a permission, a dependency, shared code…). Then the size is raised automatically.
 - **No commits during work.** The harness snapshots the working tree with a temporary git index, so your branch and index are never touched.
 - **You test on the device by default.** The agent tests on a device only when you ask.
+- **Long work runs in the background.** The lead starts the team, waits, and reports when it needs you.
 
 ## Platform support
 
-| Platform | Detect | Gates | Device | Status |
-|---|---|---|---|---|
-| Android | ✅ | ✅ Gradle compile, lint, impacted unit tests | agent-device | **v0.1** |
-| iOS | ✅ | MobileBuildMCP, SwiftLint, target tests | agent-device | v0.2 |
-| Kotlin Multiplatform | ✅ | Android + iOS targets | agent-device | v0.2 |
-| Flutter | ✅ | `flutter analyze`, related tests, goldens | agent-device, Maestro | v0.3 |
-| React Native / Expo | ✅ | `tsc`, ESLint, `jest --findRelatedTests` | agent-device, Maestro | v0.3 |
+| Platform | Detect | Gates | Status |
+|---|---|---|---|
+| Android | ✅ | ✅ Gradle compile, lint and impacted unit tests, Android detectors | **v0.1** |
+| iOS | ✅ | MobileBuildMCP, SwiftLint, target tests | v0.2 |
+| Kotlin Multiplatform | ✅ | Android + iOS targets | v0.2 |
+| Flutter | ✅ | `flutter analyze`, related tests, goldens | v0.3 |
+| React Native / Expo | ✅ | `tsc`, ESLint, `jest --findRelatedTests` | v0.3 |
+
+The diff detectors (test tampering, secrets, store impact, data migrations, stack lock,
+translations, hardcoded text, RTL) already read every platform's files.
 
 ## Quickstart
 
@@ -90,10 +94,10 @@ flowchart LR
 ```bash
 pipx install mobile-harness        # or: uv tool install mobile-harness
 
-mobile-harness setup global        # once per machine: CLIs, lead, team, accounts, defaults
+mobile-harness setup global        # once per machine: CLIs, lead, team, models, git, guard
 cd path/to/your/app
-mobile-harness setup project       # once per project: scan, architecture, tools, rules
-mobile-harness doctor              # verify every agent sees the right things
+mobile-harness setup project       # once per project: platforms, variant, checks, scan, rules
+mobile-harness doctor              # verify every agent is wired and the toolchain is ready
 ```
 
 Then open your lead in its CLI (for example `claude`) and talk to it:
@@ -107,12 +111,12 @@ Then open your lead in its CLI (for example `claude`) and talk to it:
 mobile-harness assumes an agent can be wrong, can be tricked, and can cut corners.
 
 - **Secrets are never read** by agents: deny rules in every guard, masking in every diff sent to a model.
-- **Irreversible actions need you**: store uploads, Remote Config publishes, push sends, user changes, paid builds and `git push` are blocked until you approve that exact command once.
+- **Irreversible actions need you**: store uploads, deploys, paid cloud builds, messages, commits and `git push` wait until you approve that exact action once.
 - **Read-only roles are enforced by the CLI itself**: the Planner and QA run in read-only modes.
 - **Untrusted code stays untrusted**: other people's pull requests are reviewed from the diff only.
 - **Zero telemetry**: mobile-harness sends nothing anywhere.
 
-Read more in [SECURITY.md](SECURITY.md).
+Read more in [docs/safety.md](docs/safety.md) and [SECURITY.md](SECURITY.md).
 
 ## Configuration at a glance
 
@@ -140,13 +144,16 @@ tester = "user"            # user | agent | both | checks_only
 
 ## Documentation
 
-The guides are written together with v0.1: concepts, architecture, safety, configuration
-and the Android platform guide.
+- [Concepts](docs/concepts.md): the lead, the team, tasks, snapshots, gates, QA and the review pack.
+- [Architecture](docs/architecture.md): the modules, the files on disk, and one agent call step by step.
+- [Safety](docs/safety.md): the guard, approvals, secrets, tests that cannot be gamed, and the known gaps.
+- [Configuration](docs/configuration.md): every setting, globally and per project.
+- [Android](docs/platforms/android.md): detection, impacted-module checks, Android detectors and doctor.
 
 ## Roadmap
 
 - **v0.1**: the core, all three providers, and Android end to end.
-- **v0.2**: iOS and Kotlin Multiplatform.
+- **v0.2**: iOS and Kotlin Multiplatform, and each platform's official agent skills and MCP servers, curated and pinned.
 - **v0.3**: Flutter and React Native.
 - **v1.0**: published evaluations and complete docs.
 - **Later**: crash-to-fix from Crashlytics or Sentry, design-to-code from Figma, release checklists, CI parity.

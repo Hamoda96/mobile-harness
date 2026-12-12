@@ -84,7 +84,9 @@ def write_tree(root: Path) -> str:
         index = Path(tmp) / "index"
         real_index = git_path(root, "index")
         if real_index.exists():
-            shutil.copyfile(real_index, index)
+            # copy2 keeps the index's mtime: git's racy-entry check compares file times with
+            # it, so a same-size edit made in the same second is still seen.
+            shutil.copy2(real_index, index)
         env = {"GIT_INDEX_FILE": str(index), "GIT_OPTIONAL_LOCKS": "0"}
         pathspec = ["."] + [f":(exclude,literal){rel}" for rel in _large_untracked(root, env)]
         git(root, "add", "-A", "--", *pathspec, env=env)
