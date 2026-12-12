@@ -25,6 +25,11 @@ CATALOG_LIBRARY = re.compile(r"^\s*([\w.-]+)\s*=\s*\{?\s*(?:module|group)\s*=\s*
 PLIST_USAGE = re.compile(r"<key>(NS\w+UsageDescription)</key>")
 ATS = re.compile(r"NSAllowsArbitraryLoads|NSExceptionAllowsInsecureHTTPLoads")
 JSON_DEP = re.compile(r"^\s*\"(@?[\w./-]+)\"\s*:\s*\"[~^]?[\w.*-]+\"")
+# The lowest iOS version: Xcode build settings, Swift packages and CocoaPods.
+IOS_MINIMUM = re.compile(
+    r"IPHONEOS_DEPLOYMENT_TARGET\s*=\s*\"?([\d.]+)|\.iOS\(\s*\.v(\d+(?:_\d+)?)|"
+    r"\.iOS\(\s*\"([\d.]+)\"|platform\s+:ios\s*,\s*['\"]([\d.]+)"
+)
 
 
 def _finding(
@@ -168,12 +173,35 @@ def _json_deps(change: FileChange) -> list[Finding]:
     return found
 
 
+def _ios_minimum(change: FileChange) -> list[Finding]:
+    def version(match: re.Match[str]) -> str:
+        return next(g for g in match.groups() if g).replace("_", ".")
+
+    before = {version(m) for _, t in change.removed if (m := IOS_MINIMUM.search(t))}
+    found = []
+    for number, text in change.added:
+        if (match := IOS_MINIMUM.search(text)) and version(match) not in before:
+            was = f" from {', '.join(sorted(before))}" if before else ""
+            found.append(
+                _finding(
+                    change,
+                    Severity.WARNING,
+                    f"The minimum iOS version changed{was} to {version(match)}.",
+                    number,
+                    hint="Users on older iOS versions stop getting updates.",
+                )
+            )
+    return found[:1]
+
+
 def detect(ctx: DiffContext) -> list[Finding]:
     findings: list[Finding] = []
     for change in ctx.changes:
         name, path = change.name, change.path
         if change.status == "D":
             continue
+        if name in ("project.pbxproj", "Package.swift", "Podfile", "project.yml"):
+            findings += _ios_minimum(change)
         if name == "AndroidManifest.xml":
             findings += _manifest(change)
         elif name in ("build.gradle", "build.gradle.kts"):

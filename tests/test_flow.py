@@ -22,6 +22,9 @@ from mobile_harness.paths import ProjectPaths
 from mobile_harness.platforms.android import checks as android_checks
 from mobile_harness.platforms.android import device as android_device
 from mobile_harness.platforms.android import gates as android_gates
+from mobile_harness.platforms.ios import checks as ios_checks
+from mobile_harness.platforms.ios import project as ios_project
+from mobile_harness.platforms.results import CheckResult, Problem
 from mobile_harness.providers.base import AgentCall, AgentResult, Provider
 from mobile_harness.providers.errors import ErrorKind
 from mobile_harness.providers.schemas import validate_json
@@ -821,3 +824,59 @@ class AndroidExtrasTests(FlowTestCase):
         self.assertTrue(flow.tested(h, "user").message.endswith("No crashes while you tested."))
         self.assertIn("Smoke launch skipped", flow.review_report(h).message)
         self.assertEqual(flow.tested(h, "agent").message, "Recorded: device test by agent.")
+
+
+class IosFlowTests(FlowTestCase):
+    """The iOS checks and detectors inside a task, with xcodebuild faked."""
+
+    project_cfg = {"project": {"platforms": ["ios"]}}
+
+    def setUp(self) -> None:
+        super().setUp()
+        from .ios_fixtures import classic_shop
+
+        classic_shop(self.root)
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "shop")
+        self.results: list[str] = []
+
+        def fake_check(root: Path, changed: list[str], cfg: dict, **_: Any) -> CheckResult:
+            plan = ios_checks.plan_checks(ios_project.load(root), changed)  # type: ignore[arg-type]
+            status = self.results.pop(0) if self.results else "PASS"
+            problems = (
+                [Problem("compile", "Cannot find 'total' in scope", "Shop/Cart/CartView.swift", 12)]
+                if status == "FAIL"
+                else []
+            )
+            return CheckResult(status, plan, problems, 0.1, unit="steps")
+
+        patcher = mock.patch.object(ios_checks, "check", side_effect=fake_check)
+        self.check = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_xcode_problems_go_back_to_the_implementer(self) -> None:
+        self.results = ["FAIL", "PASS"]
+        self.start()
+        cart = "Shop/Cart/CartView.swift"
+        self.team.implementer.append(edit((cart, "struct CartView { let x = total }\n")))
+        self.team.implementer.append(edit((cart, "struct CartView { let x = 1 }\n")))
+        result = flow.run_pipeline(self.harness())
+        self.assertTrue(result.ok, result.message)
+        fix = self.team.prompts["implementer"][1]
+        self.assertIn("[compile] Shop/Cart/CartView.swift:12 Cannot find 'total' in scope", fix)
+        task = self.harness().store.require_active()
+        checks = task.latest_receipt("checks")
+        assert checks is not None
+        self.assertEqual(checks["builds"], {"iOS": "PASS"})
+        self.assertEqual(checks["tasks"], ["xcodebuild test -scheme Shop", "test ShopTests"])
+
+    def test_a_new_file_outside_every_target_is_sent_back(self) -> None:
+        self.start()
+        row, cart = "Shop/Cart/CartRow.swift", "Shop/Cart/CartView.swift"
+        self.team.implementer.append(edit((row, "struct CartRow {}\n")))
+        self.team.implementer.append(edit((row, None), (cart, "struct CartRow {}\n")))
+        result = flow.run_pipeline(self.harness())
+        self.assertTrue(result.ok, result.message)
+        fix = self.team.prompts["implementer"][1]
+        self.assertIn("No target builds this new file", fix)
+        self.assertIn("could_not", fix)

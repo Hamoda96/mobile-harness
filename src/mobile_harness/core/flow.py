@@ -30,6 +30,9 @@ from ..platforms.android import device as android_device
 from ..platforms.android import gates as android_gates
 from ..platforms.android import project as android_project
 from ..platforms.detect import detect
+from ..platforms.ios import checks as ios_checks
+from ..platforms.ios import project as ios_project
+from ..platforms.results import CheckResult
 from ..providers import REGISTRY
 from ..providers import models as provider_models
 from ..providers.base import AgentCall, Provider
@@ -584,6 +587,18 @@ def _android_extras(h: Harness, changed: list[str]) -> tuple[dict[str, Any], lis
     return details, problems
 
 
+def _ios_checks(h: Harness, changed: list[str]) -> CheckResult | None:
+    timeout = float(h.cfg.get("limits", {}).get("build_timeout_min", 20)) * 60
+    return ios_checks.check(h.root, changed, h.cfg, timeout_s=timeout)
+
+
+def _overall(statuses: list[str]) -> str:
+    for status in ("FAIL", "ENVIRONMENT", "PASS"):
+        if status in statuses:
+            return status
+    return "SKIPPED"
+
+
 def check_step(h: Harness) -> StepResult:
     """Zero-token gates on the current snapshot: build checks and detectors."""
     task = h.store.require_active()
@@ -592,10 +607,21 @@ def check_step(h: Harness) -> StepResult:
     tree = snapshot.write_tree(h.root)
     base = task.base_tree or snapshot.EMPTY_TREE
     changed = [c.path for c in snapshot.changed_files(h.root, base, tree)]
-    gradle = _android_checks(h, task, changed) if "android" in h.platforms() else None
+    platforms = h.platforms()
+    builds: list[tuple[str, CheckResult]] = []
+    if "android" in platforms and (android := _android_checks(h, task, changed)) is not None:
+        builds.append(("Android", android))
+    if "ios" in platforms and (ios := _ios_checks(h, changed)) is not None:
+        builds.append(("iOS", ios))
+    gradle = next((result for name, result in builds if name == "Android"), None)
     findings = run_all(h.root, base, tree)
-    if "android" in h.platforms():
-        findings += android_checks.strings_parity(build_context(h.root, base, tree))
+    if {"android", "ios"} & set(platforms):
+        ctx = build_context(h.root, base, tree)
+        if "android" in platforms:
+            findings += android_checks.strings_parity(ctx)
+        if "ios" in platforms:
+            findings += ios_checks.strings_parity(ctx) + ios_checks.project_file(ctx)
+            findings += ios_checks.target_membership(ctx, ios_project.load(h.root))
     waived = {d["item"] for d in task.decisions if d["what"] == "waive"}
     critical = [
         f
@@ -606,17 +632,18 @@ def check_step(h: Harness) -> StepResult:
         if finding.escalate and task.size == Size.S:
             escalate(task, f"{finding.detector}: {finding.message}")
     gradle_status = gradle.status if gradle else "SKIPPED"
+    build_status = _overall([result.status for _, result in builds])
     extras: dict[str, Any] = {}
     extra_problems: list[str] = []
-    if gradle_status == "PASS" and not critical:
+    if gradle_status == "PASS" and build_status == "PASS" and not critical:
         extras, extra_problems = _android_extras(h, changed)
-    if gradle_status == "ENVIRONMENT":
+    if build_status == "ENVIRONMENT":
         status = "ENVIRONMENT"
-    elif gradle_status == "FAIL" or critical or extra_problems:
+    elif build_status == "FAIL" or critical or extra_problems:
         status = "FAIL"
     else:
         status = "PASS"
-    problems = [p.short() for p in gradle.problems] if gradle else []
+    problems = [p.short() for _, result in builds for p in result.problems]
     problems += [f"[{f.detector}] {f.where()}: {f.message} {f.hint}".strip() for f in critical]
     problems += extra_problems
     h.save_json(task, "findings.json", [asdict(f) for f in findings])
@@ -625,9 +652,10 @@ def check_step(h: Harness) -> StepResult:
         tree,
         status,
         gradle=gradle_status,
+        builds={name: result.status for name, result in builds},
         problems=problems[:50],
-        tasks=gradle.plan.tasks if gradle else [],
-        notes=gradle.notes if gradle else [],
+        tasks=[step for _, result in builds for step in result.plan.tasks],
+        notes=[note for _, result in builds for note in result.notes],
         **extras,
     )
     h.store.save(task)
@@ -639,7 +667,12 @@ def check_step(h: Harness) -> StepResult:
         critical=len(critical),
         findings=len(findings),
     )
-    summary = gradle.summary() if gradle else "No build checks for this platform yet."
+    if len(builds) > 1:
+        summary = "\n".join(f"{name}: {result.summary()}" for name, result in builds)
+    elif builds:
+        summary = builds[0][1].summary()
+    else:
+        summary = "No build checks for this platform yet."
     for extra in extras.values():
         summary += f"\n{extra['message']}"
     message = f"Checks: {status}.\n{summary}"
@@ -683,6 +716,8 @@ def qa_step(h: Harness) -> StepResult:
         for key in ("screenshots", "smoke"):
             if checks.get(key):
                 checks_text += f"\n{checks[key]['message']}"
+        skipped = [name for name, status in checks.get("builds", {}).items() if status == "SKIPPED"]
+        checks_text += "".join(f"\n{name} build checks did not run here." for name in skipped)
     author = task.agents.get("implementer", {}).get("provider")
     prompt = render(
         "qa",
