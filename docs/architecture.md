@@ -34,7 +34,7 @@ flowchart TB
 | `core/approvals.py` | One-time approvals: request, grant, consume. |
 | `core/ledger.py` | Every agent run with its tokens, cost and duration. |
 | `core/report.py` | Questions, plans and the review pack, as text. |
-| `providers/` | One adapter per CLI: the command, the output parser, error classification, fallback and cooldowns. |
+| `providers/` | One adapter per CLI: the command, the output parser, error classification, fallback and cooldowns, the models each CLI offers, and the agy quota check. |
 | `guard/` | The policy (allow, ask, deny), the shell command parser, and the hook protocol of each CLI. |
 | `detectors/` | Diff-based checks that cost no tokens. |
 | `platforms/` | Platform detection, and the Android adapter (project model, impacted modules, Gradle, output parsing, the library stack, doctor). |
@@ -70,6 +70,7 @@ Per machine, in `~/.mobile-harness/` (or `$MOBILE_HARNESS_HOME`):
 ~/.mobile-harness/
   config.toml           global settings
   state/providers.json  which providers are resting, and until when
+  state/models.json     the models each CLI offered, asked again after a week
   state/locks/          the build lock shared by all projects
 ```
 

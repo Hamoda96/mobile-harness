@@ -18,6 +18,7 @@ from typing import Any
 
 from . import __version__, config
 from .config import toml_io
+from .config.schema import PROVIDERS, ROLES
 from .core import flow
 from .core.approvals import Approvals
 from .core.tasks import VERIFIED_BY, Size, TaskError, TaskType
@@ -99,6 +100,12 @@ def cmd_task(args: argparse.Namespace) -> int:
         result = flow.cancel(h)
     elif action == "budget":
         result = flow.add_budget(h, args.tokens)
+    elif action == "model":
+        result = flow.choose_model(
+            h, args.role, args.model, args.reason, user_choice=args.user_choice
+        )
+    elif action == "include-edits":
+        result = flow.include_edits(h)
     elif action == "history":
         text = h.paths.history.read_text(encoding="utf-8") if h.paths.history.exists() else ""
         result = flow.StepResult(True, text.strip() or "No finished tasks yet.")
@@ -244,6 +251,39 @@ def cmd_architecture(args: argparse.Namespace) -> int:
     rules = architecture.rules_text(project_cfg, platforms)
     if rules:
         print(f"\nWhat the agents are told:\n\n{rules}")
+    return EXIT_OK
+
+
+def cmd_models(args: argparse.Namespace) -> int:
+    from .providers import models as provider_models
+
+    root = find_project_root()
+    paths = ProjectPaths(root) if root else None
+    project_cfg = config.load_project(paths) if paths and paths.config.exists() else {}
+    cfg = config.effective(config.load_global(), project_cfg)
+    providers = cfg.get("privacy", {}).get("allowed_providers", list(PROVIDERS))
+    refresh = args.models_action == "refresh"
+    if refresh:
+        print("Asking each CLI which models it offers...")
+    for provider in providers:
+        found = provider_models.listed(provider, refresh=refresh)
+        print(f"{provider}:")
+        print("\n".join(provider_models.summary(cfg, provider)))
+        if provider == "claude":
+            print("  Offered: the aliases " + ", ".join(provider_models.CLAUDE_ALIASES))
+        elif found.known:
+            allow = set(provider_models.allowed(cfg, provider))
+            new = [m for m in found.models if m not in allow]
+            print(f"  Offered by the CLI ({found.at[:10]}): {', '.join(found.models)}")
+            if refresh and new:
+                print(f"  Not in the allowed list: {', '.join(new)}")
+        else:
+            print("  Offered by the CLI: unknown (not installed, or it could not say)")
+    print(
+        "\nChange the allowed list: mobile-harness config set allowed_models.<provider> "
+        '\'["model-a", "model-b"]\'\n'
+        "Change a default: mobile-harness config set models.<provider>.<role>.<S|M|L> <model>"
+    )
     return EXIT_OK
 
 
@@ -549,6 +589,9 @@ def build_parser() -> argparse.ArgumentParser:
     arch.add_argument("arch_action", nargs="?", choices=["show", "list", "profile"], default="show")
     arch.add_argument("name", nargs="?", help="profile: <platform>/<id>, e.g. android/mvi")
     arch.set_defaults(func=cmd_architecture)
+    models = sub.add_parser("models", help="the models each role uses, and the allowed list")
+    models.add_argument("models_action", nargs="?", choices=["show", "refresh"], default="show")
+    models.set_defaults(func=cmd_models)
     check = sub.add_parser("check", help="run the zero-token checks on the current changes")
     check.add_argument("--detectors-only", action="store_true", help="skip the build")
     check.add_argument("--json", action="store_true")
@@ -598,6 +641,22 @@ def build_parser() -> argparse.ArgumentParser:
     tsub.add_parser("cancel", help="stop the task without changing files")
     budget = tsub.add_parser("budget", help="add tokens to the task budget")
     budget.add_argument("tokens", type=int)
+    model = tsub.add_parser("model", help="the model a role uses for this task, with a reason")
+    model.add_argument("role", choices=list(ROLES))
+    model.add_argument(
+        "model",
+        help="a model from the allowed list, as <provider>:<model> or "
+        "<model>; 'default' undoes the choice",
+    )
+    model.add_argument("--reason", required=True, help="one line: why this model")
+    model.add_argument(
+        "--user-choice",
+        action="store_true",
+        help="the user asked for a model outside the allowed list (the guard asks them)",
+    )
+    tsub.add_parser(
+        "include-edits", help="keep the user's own edits in the task (checked and reviewed)"
+    )
     tsub.add_parser("history", help="finished tasks")
     for item in tsub.choices.values():
         item.add_argument("--json", action="store_true", help=argparse.SUPPRESS)

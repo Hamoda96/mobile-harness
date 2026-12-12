@@ -98,13 +98,17 @@ def candidates(
     *,
     author_vendor: str | None = None,
     check_installed: bool = True,
+    prefer: str | None = None,
 ) -> tuple[list[str], list[str]]:
     """Providers to try for `role`, in order, and plain-language notes on the ones skipped.
 
-    For review roles, providers from a different vendor than the author come first.
+    `prefer` goes first if it can run. For review roles, providers from a different vendor
+    than the author come first, whatever was preferred.
     """
     allowed = cfg.get("privacy", {}).get("allowed_providers", list(registry))
-    chain = cfg.get("roles", {}).get(role, {}).get("providers", list(registry))
+    chain = list(cfg.get("roles", {}).get(role, {}).get("providers", list(registry)))
+    if prefer:
+        chain = [prefer, *[name for name in chain if name != prefer]]
     order: list[str] = []
     notes: list[str] = []
     for name in chain:

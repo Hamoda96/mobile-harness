@@ -96,6 +96,8 @@ def global_checks() -> list[Line]:
             lines.append(
                 Line(hooked, f"{name} guard", "installed" if hooked else "missing", hook_fix)
             )
+        if name == "agy":
+            lines += agy_quota_lines(provider)
         until = health.cooling_until(name)
         if until:
             lines.append(
@@ -106,6 +108,32 @@ def global_checks() -> list[Line]:
                 )
             )
     return lines
+
+
+def agy_quota_lines(provider: object) -> list[Line]:
+    """The agy quota per model group, from `agy usage --json` (agy 1.5.22 and later)."""
+    usage = getattr(provider, "usage", None)
+    buckets = usage() if callable(usage) else None
+    if not buckets:
+        return [
+            Line(
+                None,
+                "agy quota",
+                "unknown: `agy usage` needs agy 1.5.22 or later and a Google sign-in",
+                "Run: agy update",
+            )
+        ]
+    groups: dict[str, list[str]] = {}
+    empty = False
+    for bucket in buckets:
+        text = f"{bucket.window or 'limit'} {round(bucket.remaining * 100)}%"
+        if bucket.empty:
+            empty = True
+            if bucket.reset_at:
+                text += f" until {bucket.reset_at.astimezone():%a %H:%M}"
+        groups.setdefault(bucket.group, []).append(text)
+    detail = "; ".join(f"{group} {', '.join(parts)}" for group, parts in groups.items())
+    return [Line(None if empty else True, "agy quota", detail + " left")]
 
 
 def project_checks(start: Path | None = None) -> list[Line]:

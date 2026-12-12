@@ -82,6 +82,28 @@ class CliTests(TempHomeTestCase):
         code, out, _ = self.run_cli("task", "status", "--json")
         self.assertEqual(json.loads(out)["message"], "No active task.")
 
+    def test_models_and_a_task_model(self) -> None:
+        self.set_up_project()
+        code, out, _ = self.run_cli(
+            "config", "set", "allowed_models.claude", '["sonnet", "opus"]', "--scope", "project"
+        )
+        self.assertEqual(code, 0, out)
+        code, out, _ = self.run_cli("models")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Allowed for the Lead to pick: sonnet, opus", out)
+        self.assertIn("Offered: the aliases haiku, sonnet, opus, fable", out)
+        self.assertIn("config set allowed_models.<provider>", out)
+        self.run_cli("task", "new", "Fix typo", "--size", "S")
+        code, out, _ = self.run_cli("task", "model", "implementer", "opus", "--reason", "hard")
+        self.assertEqual(code, 0, out)
+        self.assertIn("claude opus", out)
+        code, out, _ = self.run_cli("task", "model", "qa", "haiku", "--reason", "fast")
+        self.assertEqual(code, 1)
+        self.assertIn("--user-choice", out)
+        code, out, _ = self.run_cli("task", "include-edits")
+        self.assertEqual(code, 1)
+        self.assertIn("stops before the next step", out)
+
     def test_approve_needs_a_person(self) -> None:
         self.set_up_project()
         code, out, _ = self.run_cli("approve")

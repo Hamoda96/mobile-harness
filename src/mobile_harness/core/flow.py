@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import architecture, config, conventions, proc
-from ..config.schema import VENDOR
+from ..config.schema import ROLES, VENDOR
 from ..debuglog import DebugLog
 from ..detectors import Finding, Severity, run_all
 from ..detectors.base import build_context
@@ -29,12 +29,14 @@ from ..platforms.android import checks as android_checks
 from ..platforms.android import project as android_project
 from ..platforms.detect import detect
 from ..providers import REGISTRY
+from ..providers import models as provider_models
 from ..providers.base import AgentCall, Provider
 from ..providers.fallback import Health
 from ..providers.runner import RoleOutcome, model_for, run_role
 from ..providers.schemas import ROLE_SCHEMAS
 from ..redact import redact
 from ..rules.generator import render
+from ..sources import short_list
 from . import report, snapshot
 from .ledger import Ledger
 from .locks import pid_alive
@@ -55,6 +57,14 @@ from .tasks import (
 MAX_DIFF_CHARS = 120_000
 WORKING_STATES = frozenset({State.IMPLEMENTING, State.CHECKING, State.QA, State.QA_FAILED})
 CONTINUE_NOTE = "Continue the plan: check what is already done, then finish the rest."
+EDITS_STOP = "files changed outside the team since its last step"
+# Re-read at each point where the Lead talks to the user, so the rules stay in view
+# however long the conversation grows.
+REMINDER = (
+    "Reminder: you run the team and never edit the app's code while a task is open. "
+    "Commit, push, waive, roll back, raise the budget or use a model outside the allowed "
+    "list only when the user asks."
+)
 RUNNER_TOKEN_ENV = "MOBILE_HARNESS_RUNNER_TOKEN"
 
 
@@ -192,15 +202,17 @@ class Harness:
         number = len(list(runs.glob(f"{role}-*"))) + 1 if runs.exists() else 1
         work = runs / f"{role}-{number}"
         previous = task.agents.get(role, {})
+        chosen = task.models.get(role) or {}
 
         def make_call(provider: str) -> AgentCall:
+            model = chosen.get("model") if chosen.get("provider") == provider else None
             return AgentCall(
                 role=role,
                 prompt=prompt,
                 cwd=self.root,
                 work_dir=work,
                 write=write,
-                model=model_for(self.cfg, provider, role, str(task.size)),
+                model=model or model_for(self.cfg, provider, role, str(task.size)),
                 schema=ROLE_SCHEMAS[role],
                 resume=previous.get("session") if previous.get("provider") == provider else None,
                 timeout_s=float(self.cfg.get("limits", {}).get("agent_timeout_min", 30)) * 60,
@@ -217,6 +229,7 @@ class Harness:
             log=self.log,
             task_id=task.id,
             author_vendor=author_vendor,
+            prefer=chosen.get("provider"),
         )
         if outcome.result is not None and outcome.result.ok:
             task.agents[role] = {
@@ -669,8 +682,45 @@ def _qa_fixes(qa: dict[str, Any]) -> list[str]:
     return fixes
 
 
+def outside_edits(h: Harness, task: Task) -> list[str]:
+    """Files that changed since the team's last snapshot: edits by the user or a tool."""
+    if not task.agent_tree:
+        return []
+    current = snapshot.write_tree(h.root)
+    return [change.path for change in snapshot.changed_files(h.root, task.agent_tree, current)]
+
+
+def _edits_message(files: list[str]) -> str:
+    return (
+        f"{EDITS_STOP}: {short_list(files, 5)}. Ask the user: keep them in this task "
+        "(mobile-harness task include-edits; the checks and QA cover them too), or undo "
+        "them, then: mobile-harness task retry"
+    )
+
+
+def _code_step_next(task: Task) -> bool:
+    """True when the next step builds on the files: implement, check or review."""
+    if task.type in (TaskType.REVIEW, TaskType.QUESTION):
+        return False
+    if task.state == State.CREATED:
+        return task.size == Size.S
+    return task.state in (
+        State.APPROVED,
+        State.CHANGE_REQUESTED,
+        State.IMPLEMENTING,
+        State.CHECKING,
+        State.QA,
+        State.QA_FAILED,
+    )
+
+
 def _pipeline_step(h: Harness, task: Task) -> StepResult | None:
     """Run the next step for the task's state. None means the task needs the user."""
+    if _code_step_next(task):
+        edits = outside_edits(h, task)
+        if edits:
+            h.log.event("outside_edits", task=task.id, files=edits[:50], state=str(task.state))
+            return h.block(task, _edits_message(edits))
     state = task.state
     changes_code = task.type not in (TaskType.REVIEW, TaskType.QUESTION)
     if state == State.PLANNING or (state == State.CREATED and task.size != Size.S and changes_code):
@@ -891,7 +941,20 @@ def next_hint(task: Task, *, working: bool) -> str:
     }
     if task.state in WORKING_STATES:
         return "The team stopped before it finished (see runner.log in the task folder). " + run
-    return hints.get(task.state, "")
+    hint = hints.get(task.state, "")
+    if task.state == State.BLOCKED and (task.blocked_reason or "").startswith(EDITS_STOP):
+        hint = (
+            "Ask the user whether to keep their edits in this task "
+            "(mobile-harness task include-edits) or undo them (then: mobile-harness task retry)."
+        )
+    if task.state in (
+        State.AWAITING_ANSWERS,
+        State.PLAN_READY,
+        State.REVIEW_READY,
+        State.BLOCKED,
+    ):
+        hint = f"{hint}\n{REMINDER}" if hint else REMINDER
+    return hint
 
 
 def status(h: Harness, wait_s: float = 0) -> StepResult:
@@ -919,31 +982,153 @@ def status(h: Harness, wait_s: float = 0) -> StepResult:
     return StepResult(True, "\n".join(lines), str(task.state))
 
 
+def _resume(h: Harness, task: Task, *, note: str, fresh_attempts: bool) -> State:
+    """Move a stopped task back to where it stopped. `fresh_attempts` gives that loop its
+    attempts back (the user asked to try again)."""
+    origin = task.blocked_from or State.IMPLEMENTING
+    target = {State.CHECKING: State.CHECKING, State.QA: State.QA, State.PLANNING: State.PLANNING}
+    if not fresh_attempts:
+        target[State.QA] = State.CHECKING  # files changed: check them before the review
+    target_state = target.get(origin, State.IMPLEMENTING)
+    if origin == State.CREATED and task.size != Size.S:
+        target_state = State.PLANNING
+    if origin == State.CHECKING and fresh_attempts:
+        task.counters["build_fix_attempts"] = 0
+    if origin == State.QA_FAILED:
+        if fresh_attempts:
+            task.counters["qa_rounds"] = 0
+        else:
+            task.counters["qa_rounds"] += 1  # the fix round that the stop interrupted
+        fixes = _qa_fixes(h.load_json(task, "qa.json") or {}) or ["QA failed; see qa.json"]
+        h.save_json(task, "pending-fix.json", fixes)
+    if origin == State.CHANGE_REQUESTED:
+        h.save_json(task, "pending-fix.json", [h.read_text(task, "change-request.md")])
+    h.move(task, target_state, note=note)
+    return target_state
+
+
 def retry(h: Harness) -> StepResult:
     """The user asked to try again after a block: that loop gets its attempts back once."""
     task = h.store.require_active()
     if task.state != State.BLOCKED:
         return StepResult(False, f"Task {task.id} is {task.state}, not stopped.")
-    origin = task.blocked_from or State.IMPLEMENTING
-    target = {State.CHECKING: State.CHECKING, State.QA: State.QA, State.PLANNING: State.PLANNING}
-    target_state = target.get(origin, State.IMPLEMENTING)
-    if origin == State.CREATED and task.size != Size.S:
-        target_state = State.PLANNING
-    if origin == State.CHECKING:
-        task.counters["build_fix_attempts"] = 0
-    if origin == State.QA_FAILED:
-        task.counters["qa_rounds"] = 0
-        fixes = _qa_fixes(h.load_json(task, "qa.json") or {}) or ["QA failed; see qa.json"]
-        h.save_json(task, "pending-fix.json", fixes)
-    if origin == State.CHANGE_REQUESTED:
-        h.save_json(task, "pending-fix.json", [h.read_text(task, "change-request.md")])
-    task.record_decision("retry", origin=str(origin))
-    h.move(task, target_state, note="the user asked to try again")
+    task.record_decision("retry", origin=str(task.blocked_from or State.IMPLEMENTING))
+    target_state = _resume(h, task, note="the user asked to try again", fresh_attempts=True)
     return StepResult(
         True,
         f"Task {task.id} is {target_state} again. Next: mobile-harness task run --background",
         str(task.state),
     )
+
+
+def include_edits(h: Harness) -> StepResult:
+    """The user keeps their own edits in the task: the checks and QA cover them too."""
+    task = h.store.require_active()
+    if task.type in (TaskType.REVIEW, TaskType.QUESTION):
+        return StepResult(False, f"A {task.type} task does not change code.", str(task.state))
+    if task.state not in (State.BLOCKED, State.REVIEW_READY):
+        return StepResult(
+            False,
+            f"Task {task.id} is {task.state}. If files change while the team works, the "
+            "harness stops before the next step and asks.",
+            str(task.state),
+        )
+    files = outside_edits(h, task)
+    if not files:
+        hint = " Next: mobile-harness task retry" if task.state == State.BLOCKED else ""
+        return StepResult(False, f"No files changed outside the team.{hint}", str(task.state))
+    current = snapshot.write_tree(h.root)
+    starting_point = not task.agent_files and task.agent_tree == task.base_tree
+    if starting_point:
+        task.base_tree = current  # nothing done yet: the task starts from the user's edits
+    else:
+        task.user_files = sorted(set(task.user_files) | set(files))
+    task.agent_tree = current
+    task.record_decision("include_edits", files=files[:200], starting_point=starting_point)
+    h.log.event("include_edits", task=task.id, files=len(files), starting_point=starting_point)
+    kept = f"Kept your edits in task {task.id}: {short_list(files, 5)}."
+    if task.state == State.REVIEW_READY:
+        task.verified_by = None  # the change is different now: test it again
+        h.move(task, State.CHECKING, note="the user's edits are checked and reviewed")
+        return StepResult(
+            True,
+            f"{kept} Checks and QA run again. Next: mobile-harness task run --background",
+            str(task.state),
+        )
+    if not (task.blocked_reason or "").startswith(EDITS_STOP):
+        h.store.save(task)
+        return StepResult(
+            True,
+            f"{kept} The task is still stopped: {task.blocked_reason}",
+            str(task.state),
+        )
+    target_state = _resume(h, task, note="the user kept their edits", fresh_attempts=False)
+    return StepResult(
+        True,
+        f"{kept} Task {task.id} is {target_state} again. "
+        "Next: mobile-harness task run --background",
+        str(task.state),
+    )
+
+
+def choose_model(
+    h: Harness, role: str, spec: str, reason: str, *, user_choice: bool = False
+) -> StepResult:
+    """The model a role uses for the active task: from the user's allowed list, with a
+    reason. A model outside the list needs `user_choice` (the guard asks the user)."""
+    task = h.store.require_active()
+    if role not in ROLES:
+        return StepResult(False, f"Pick a role: {', '.join(ROLES)}.")
+    reason = " ".join(reason.split())
+    if not reason:
+        return StepResult(False, "Give a one-line reason for the choice.")
+    if spec.strip().lower() == "default":
+        task.models.pop(role, None)
+        task.record_decision("model", role=role, model="default", reason=reason)
+        h.store.save(task)
+        return StepResult(True, f"The {role} uses its default model again.", str(task.state))
+    choice = provider_models.resolve(h.cfg, spec)
+    if isinstance(choice, str):
+        return StepResult(False, choice, str(task.state))
+    if not choice.in_allowed_list and not user_choice:
+        allow = provider_models.allowed(h.cfg, choice.provider)
+        return StepResult(
+            False,
+            f"{choice.model} is not in the user's allowed {choice.provider} models "
+            f"({', '.join(allow) or 'none'}). Pick one of those. Only if the user asked for "
+            f"{choice.model}, run again with --user-choice (the user confirms it).",
+            str(task.state),
+        )
+    by = "user" if user_choice else "lead"
+    task.models[role] = {
+        "provider": choice.provider,
+        "model": choice.model,
+        "reason": reason,
+        "by": by,
+    }
+    task.record_decision(
+        "model", role=role, provider=choice.provider, model=choice.model, reason=reason, by=by
+    )
+    h.log.event(
+        "model_choice",
+        task=task.id,
+        role=role,
+        provider=choice.provider,
+        model=choice.model,
+        reason=reason,
+        by=by,
+    )
+    h.store.save(task)
+    message = f"The {role} uses {choice.provider} {choice.model} for this task."
+    author = (task.models.get("implementer") or task.agents.get("implementer") or {}).get(
+        "provider"
+    )
+    if role == "qa" and author and VENDOR.get(author) == VENDOR.get(choice.provider):
+        message += (
+            " It is from the same vendor as the author, so another vendor still reviews "
+            "first when one is available."
+        )
+    return StepResult(True, message, str(task.state))
 
 
 # ---- the user's decisions -----------------------------------------------------------------
@@ -1038,9 +1223,10 @@ def close(
             )
         if not allowed:
             task.record_decision("commit_override", note="on the user's responsibility")
-        listed = snapshot.git(h.root, "ls-files", "-z", "--", *task.agent_files, check=False)
-        tracked = set(listed.stdout.split("\0")) if task.agent_files else set()
-        files = [f for f in task.agent_files if (h.root / f).exists() or f in tracked]
+        ours = sorted(set(task.agent_files) | set(task.user_files))
+        listed = snapshot.git(h.root, "ls-files", "-z", "--", *ours, check=False)
+        tracked = set(listed.stdout.split("\0")) if ours else set()
+        files = [f for f in ours if (h.root / f).exists() or f in tracked]
         if not files:
             return StepResult(False, "The agents changed no files, so there is nothing to commit.")
         snapshot.git(h.root, "add", "-A", "--", *files)
@@ -1061,7 +1247,9 @@ def rollback(h: Harness, *, dry_run: bool = False) -> StepResult:
         return StepResult(False, "There is nothing to roll back.")
     if not dry_run and task.state not in TERMINAL:
         stop_runner(h, task)
-    result = snapshot.rollback(h.root, task.base_tree, task.agent_tree, dry_run=dry_run)
+    result = snapshot.rollback(
+        h.root, task.base_tree, task.agent_tree, dry_run=dry_run, keep=task.user_files
+    )
     lines = [
         f"{'Would restore' if dry_run else 'Restored'} {len(result.restored)} file(s) and "
         f"{'would delete' if dry_run else 'deleted'} {len(result.deleted)} new file(s)."
@@ -1069,6 +1257,16 @@ def rollback(h: Harness, *, dry_run: bool = False) -> StepResult:
     if result.conflicts:
         lines.append(
             "Left alone because you changed them after the agent: " + ", ".join(result.conflicts)
+        )
+    shared = [f for f in result.kept if f in task.agent_files]
+    if shared:
+        lines.append(
+            "Left as they are because you edited them too (the agents' changes in them "
+            "stay): " + ", ".join(shared)
+        )
+    if len(shared) < len(result.kept):
+        lines.append(
+            "Your own edits are kept: " + ", ".join(f for f in result.kept if f not in shared)
         )
     if not dry_run:
         task.record_decision("rollback", files=len(result.restored) + len(result.deleted))

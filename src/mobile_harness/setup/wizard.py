@@ -8,12 +8,20 @@ from typing import Any
 
 from .. import architecture, coexist, config
 from ..architecture import Report
-from ..config.schema import DEFAULT_GLOBAL, DEFAULT_PROJECT, PROVIDERS, TESTERS, deep_merge
+from ..config.schema import (
+    DEFAULT_GLOBAL,
+    DEFAULT_PROJECT,
+    PROVIDERS,
+    SIZES,
+    TESTERS,
+    deep_merge,
+)
 from ..core import snapshot
 from ..paths import ProjectPaths, global_config_path
 from ..platforms.android import project as android_project
 from ..platforms.detect import detect
 from ..providers import REGISTRY
+from ..providers import models as provider_models
 from ..rules import generator
 from ..scan import scan
 from ..sources import Sources
@@ -26,6 +34,59 @@ ROLE_HELP = {
     "implementer": "Implementer (writes the code)",
     "qa": "QA (reviews the change; best from a different vendor than the Implementer)",
 }
+
+
+CLI_DEFAULT = "the CLI's default model"
+
+
+def _pick_models(p: Prompter, cfg: dict[str, Any], provider: str, offered: list[str]) -> None:
+    current = provider_models.allowed(cfg, provider)
+    options = list(dict.fromkeys([*offered, *current]))
+    if options:
+        picked = p.pick_many(
+            f"{provider}: which models may the Lead choose from, with a reason?",
+            options,
+            current or offered,
+        )
+    else:
+        typed = p.text(
+            f"{provider} did not list its models. Models the Lead may choose from "
+            "(comma-separated, empty for none)",
+            ", ".join(current),
+        )
+        picked = [name.strip() for name in typed.split(",") if name.strip()]
+    cfg.setdefault("allowed_models", {})[provider] = picked
+    table = cfg.setdefault("models", {}).setdefault(provider, {})
+    for role, label in ROLE_HELP.items():
+        sizes = table.setdefault(role, {})
+        now = sizes.get("M") or CLI_DEFAULT
+        answer = p.choose(
+            f"{provider} as {label.split(' (')[0]}: which model by default?",
+            [CLI_DEFAULT, *picked],
+            now if now in picked else CLI_DEFAULT,
+        )
+        for size in SIZES:
+            sizes[size] = "" if answer == CLI_DEFAULT else answer
+
+
+def _models(p: Prompter, cfg: dict[str, Any], allowed: list[str]) -> None:
+    p.say("Asking each CLI which models it offers...")
+    offered = {name: provider_models.listed(name, refresh=True).models for name in allowed}
+    how = p.choose(
+        "Models: who picks?",
+        ["we pick (recommended defaults, editable later)", "I pick each model"],
+    )
+    if how.startswith("I pick"):
+        for provider in allowed:
+            _pick_models(p, cfg, provider, offered[provider])
+        p.say(
+            "One model per role for every task size. Per size: mobile-harness config set "
+            "models.<provider>.<role>.<S|M|L> <model>"
+        )
+    else:
+        provider_models.apply_recommended(cfg, allowed)
+    for provider in allowed:
+        p.say(f"{provider}:\n" + "\n".join(provider_models.summary(cfg, provider)))
 
 
 def setup_global(p: Prompter) -> dict[str, Any]:
@@ -56,18 +117,7 @@ def setup_global(p: Prompter) -> dict[str, Any]:
         default = [n for n in cfg["roles"][role]["providers"] if n in allowed] or allowed
         cfg["roles"][role]["providers"] = p.order(f"{label}: providers in order", allowed, default)
 
-    if p.choose(
-        "Models: who picks?",
-        ["we pick (recommended defaults, editable later)", "I pick each model"],
-    ).startswith("I pick"):
-        for provider in allowed:
-            for role in ROLE_HELP:
-                for size in ("S", "M", "L"):
-                    current = cfg["models"][provider][role][size]
-                    cfg["models"][provider][role][size] = p.text(
-                        f"Model for {provider} as {role}, size {size} (empty = the CLI default)",
-                        current,
-                    )
+    _models(p, cfg, allowed)
 
     cfg["device"]["tester"] = p.choose(
         "Who tests changes on a device by default?", list(TESTERS), cfg["device"]["tester"]

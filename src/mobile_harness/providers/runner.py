@@ -63,14 +63,44 @@ def run_role(
     log: DebugLog,
     task_id: str | None,
     author_vendor: str | None = None,
+    prefer: str | None = None,
 ) -> RoleOutcome:
     """Try the role's providers in order. Limits and outages move to the next provider;
-    other failures stop, so they are reported instead of hidden."""
-    order, skipped = candidates(role, cfg, registry, health, author_vendor=author_vendor)
+    other failures stop, so they are reported instead of hidden.
+
+    `prefer` puts one provider first (a model chosen for this task), within the rule that
+    a reviewer comes from another vendor than the author when one is available."""
+    order, skipped = candidates(
+        role, cfg, registry, health, author_vendor=author_vendor, prefer=prefer
+    )
     outcome = RoleOutcome(result=None, skipped=skipped)
     for name in order:
         provider = registry[name]
         call = make_call(name)
+        blocked = provider.precheck(call)
+        if blocked is not None:
+            until = health.mark_failure(
+                name, blocked.error or ErrorKind.USAGE_LIMIT, blocked.retry_at
+            )
+            outcome.attempts.append(
+                {
+                    "provider": name,
+                    "ok": False,
+                    "error": str(blocked.error),
+                    "message": blocked.error_message[:300],
+                }
+            )
+            outcome.result = blocked
+            log.event(
+                "fallback",
+                task=task_id,
+                role=role,
+                provider=name,
+                error=str(blocked.error),
+                before_run=True,
+                resting_until=until.isoformat(),
+            )
+            continue
         result = provider.run(call)
         _record(ledger, log, task_id, role, call, result)
         if result.error == ErrorKind.BAD_OUTPUT and result.session_id:

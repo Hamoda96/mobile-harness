@@ -156,6 +156,8 @@ class WizardTests(TempHomeTestCase):
             ]
         )
         cfg = setup_global(prompter)
+        self.assertEqual(cfg["models"]["claude"]["planner"]["M"], "opus", "we picked")
+        self.assertEqual(cfg["allowed_models"]["claude"], ["haiku", "sonnet", "opus"])
         self.assertEqual(cfg["privacy"]["allowed_providers"], ["claude", "codex"])
         self.assertEqual(cfg["lead"]["name"], "Hamoda")
         self.assertEqual(cfg["roles"]["qa"]["providers"], ["codex"])
@@ -165,6 +167,37 @@ class WizardTests(TempHomeTestCase):
         self.assertTrue(generator.hook_installed("claude", self.tmp / "user"))
         self.assertFalse(generator.hook_installed("codex", self.tmp / "user"))
         self.assertTrue(any("/hooks" in line for line in said), "Codex needs a one-time trust")
+
+    def test_global_setup_where_the_user_picks_the_models(self) -> None:
+        prompter, said = scripted(
+            [
+                "claude",  # allowed CLIs
+                "",  # lead: claude
+                "",  # name
+                "",  # language
+                "",  # planner
+                "",  # implementer
+                "",  # qa
+                "2",  # I pick each model
+                "2, 3",  # allowed: sonnet, opus
+                "3",  # planner: opus
+                "2",  # implementer: sonnet
+                "1",  # qa: the CLI's default
+                "",  # tester
+                "n",  # commit
+                "n",  # push
+                "",  # debug log
+                "n",  # guard in claude
+            ]
+        )
+        cfg = setup_global(prompter)
+        self.assertEqual(cfg["allowed_models"]["claude"], ["sonnet", "opus"])
+        self.assertEqual(
+            cfg["models"]["claude"]["planner"], {"S": "opus", "M": "opus", "L": "opus"}
+        )
+        self.assertEqual(cfg["models"]["claude"]["implementer"]["L"], "sonnet")
+        self.assertEqual(cfg["models"]["claude"]["qa"]["M"], "")
+        self.assertTrue(any("Allowed for the Lead to pick: sonnet, opus" in s for s in said))
 
     def test_project_setup_with_defaults(self) -> None:
         root = make_repo(self.tmp / "app")

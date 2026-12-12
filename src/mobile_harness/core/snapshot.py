@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 import shutil
 import tempfile
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -124,24 +125,31 @@ class RollbackResult:
     restored: list[str] = field(default_factory=list)
     deleted: list[str] = field(default_factory=list)
     conflicts: list[str] = field(default_factory=list)
+    kept: list[str] = field(default_factory=list)  # your own edits kept in the task
 
     @property
     def clean(self) -> bool:
         return not self.conflicts
 
 
-def rollback(root: Path, base: str, agent: str, *, dry_run: bool = False) -> RollbackResult:
+def rollback(
+    root: Path, base: str, agent: str, *, dry_run: bool = False, keep: Iterable[str] = ()
+) -> RollbackResult:
     """Undo the agent's changes (from `base` to `agent`) in the working tree only.
 
     Files you changed after the agent finished are left alone and reported as conflicts.
+    The files in `keep` (your own edits that you kept in the task) are left alone too.
     The index and the branch are not touched.
     """
     result = RollbackResult()
     current = write_tree(root)
     touched_since = {change.path for change in changed_files(root, agent, current)}
+    kept = set(keep)
     to_restore: list[str] = []
     for change in changed_files(root, base, agent):
-        if change.path in touched_since:
+        if change.path in kept:
+            result.kept.append(change.path)
+        elif change.path in touched_since:
             result.conflicts.append(change.path)
         elif change.status == "A":
             result.deleted.append(change.path)
