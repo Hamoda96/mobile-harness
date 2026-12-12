@@ -135,7 +135,8 @@ class DiscoverTests(TempHomeTestCase):
         (self.home / ".gemini" / "config").mkdir(parents=True)
         claude = {
             "mcpServers": {
-                "linear": {"type": "http", "url": "https://mcp.linear.app/mcp"},
+                "notion": {"type": "http", "url": "https://mcp.notion.com/mcp"},
+                "linear-server": {"type": "http", "url": "https://mcp.linear.app/mcp"},
                 "github": {
                     "command": "npx",
                     "args": ["-y", "@modelcontextprotocol/server-github"],
@@ -168,7 +169,7 @@ class DiscoverTests(TempHomeTestCase):
         )
         agy = {
             "mcpServers": {
-                "linear": {"type": "http", "url": "https://mcp.linear.app/mcp"},
+                "notion": {"type": "http", "url": "https://mcp.notion.com/mcp"},
                 "figma": {
                     "serverUrl": "https://mcp.figma.com/mcp",
                     "headers": {"Authorization": "Bearer figd_abcdef1234567890"},
@@ -190,8 +191,8 @@ class DiscoverTests(TempHomeTestCase):
 
     def test_servers_from_all_three_clis(self) -> None:
         found = self.discover()
-        self.assertEqual(found["linear"].where, ["claude", "agy"], "the same server once")
-        self.assertEqual(found["linear"].secrets, {}, "OAuth: each CLI signs in itself")
+        self.assertEqual(found["notion"].where, ["claude", "agy"], "the same server once")
+        self.assertEqual(found["notion"].secrets, {}, "OAuth: each CLI signs in itself")
         self.assertEqual(found["local-only"].where, ["claude (this project)"])
         github = found["github"]
         self.assertEqual(list(github.secrets), ["env/GITHUB_PERSONAL_ACCESS_TOKEN"])
@@ -210,6 +211,7 @@ class DiscoverTests(TempHomeTestCase):
         self.assertIn("${NOPE_NOT_SET}", found["missing"].problem)
         self.assertIn("SSE", found["old"].problem)
         self.assertIn("catalog", found["XcodeBuildMCP"].problem)
+        self.assertIn("mobile-harness mcp add linear", found["linear-server"].problem)
         self.assertIn("helper command", found["helper"].problem)
 
     def test_secrets_are_never_shown(self) -> None:
@@ -658,14 +660,14 @@ class CliTests(DiscoverTests):
         self.assertIn("is taken", text)
 
     def test_check(self) -> None:
-        self.run_cli("connections", "import", "zoho", "linear", "--yes")
+        self.run_cli("connections", "import", "zoho", "notion", "--yes")
         with mock.patch.object(
             client, "probe", return_value=client.Probe(True, "zoho 2", ["get_items", "create_item"])
         ) as probe:
             code, text = self.run_cli("connections", "check")
         self.assertEqual(code, 0, text)
         self.assertIn("✓ zoho: zoho 2 answers with 2 tools (1 only read", text)
-        self.assertIn("⚠ linear: signs in through each CLI", text)
+        self.assertIn("⚠ notion: signs in through each CLI", text)
         self.assertEqual(probe.call_args.args[0][-3:], ["mcp", "run", "zoho"])
         self.store.data.clear()
         code, text = self.run_cli("connections", "check", "zoho")

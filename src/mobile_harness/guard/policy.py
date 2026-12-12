@@ -445,6 +445,12 @@ class Policy:
             return _ask(
                 "Adding or removing the agents' MCP servers needs your approval.", "command", raw
             )
+        if sub == "tickets" and action in ("set", "style"):
+            return _ask(
+                "Changing where tickets are read or how they are written needs your approval.",
+                "command",
+                raw,
+            )
         if (sub, action) in (("config", "set"), ("rules", "add")):
             return _ask(
                 "Changing the project's settings or rules needs your approval.", "command", raw

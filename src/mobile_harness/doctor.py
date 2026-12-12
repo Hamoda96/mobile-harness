@@ -8,7 +8,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import accounts, architecture, coexist, config, mcp, skills
+from . import accounts, architecture, coexist, config, mcp, skills, tickets
 from .core import snapshot
 from .paths import ProjectPaths, find_project_root
 from .platforms import kmp
@@ -235,6 +235,9 @@ def project_checks(start: Path | None = None) -> list[Line]:
         ]
     lines += [
         Line(ok, "account", detail, fix) for ok, detail, fix in accounts.doctor_lines(root, cfg)
+    ]
+    lines += [
+        Line(ok, "tickets", detail, fix) for ok, detail, fix in tickets.doctor_lines(root, cfg)
     ]
     if "android" in detection.platforms:
         lines += device_checks(root, cfg)

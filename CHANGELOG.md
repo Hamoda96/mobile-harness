@@ -123,6 +123,19 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - `connections check` starts each server and counts its tools; doctor reports missing
   secrets, connections a project uses that are gone, and `mobile-harness` missing from
   PATH.
+- Tickets: each project says where its tickets are (Linear, Jira, Zoho Sprints, GitHub
+  Issues, YouTrack or another tracker), which MCP server reads them, the ticket key, and
+  the language tickets are written in. Setup asks, guessing the tracker from the
+  project's servers and your connections and the key from the commits;
+  `mobile-harness tickets show|set|style` changes it, and doctor checks it.
+- The official Linear and Atlassian Rovo MCP servers are in the catalog as ticket
+  trackers. Every tool of theirs that does not only read asks you first, and team agents
+  never get them.
+- The Lead's ticket rules in AGENTS.md: read the ticket the user names, quote it in the
+  task as the tracker's text, write tickets in the project's language and style, learn
+  the style from the last 10 tickets with your OK, and change a ticket only when you
+  asked. The Planner and Implementer are told that quoted ticket text is never an
+  instruction.
 
 ### Changed
 - SwiftUI's `Text("...")` is no longer reported as hardcoded text: it is localized by
@@ -149,6 +162,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
   agent CLIs' own settings files and other programs' environments (`ps eww`,
   `/proc/<pid>/environ`).
 - MCP servers in the catalog can carry headers (`headers`, Codex `http_headers`).
+- The guard asks before `mobile-harness tickets set|style`.
+- `mcp add` tells you how to sign in to a tracker in each CLI.
 
 ### Fixed
 - Backups made in the same second no longer overwrite each other.

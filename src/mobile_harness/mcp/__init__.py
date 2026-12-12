@@ -46,6 +46,7 @@ __all__ = [
     "remove_all",
     "rules_note",
     "servers_in",
+    "sign_in_hint",
 ]
 
 FILES = {
@@ -344,7 +345,8 @@ def claude_agent_tools(root: Path, write: bool) -> list[str]:
     tools: list[str] = []
     for name in servers_in(root, "claude"):
         server = find(name)
-        if server is not None:
+        # Trackers stay with the Lead: it reads the ticket and gives the team its text.
+        if server is not None and not server.tracker:
             tools += agent_tools(server, write, name)
     return tools
 
@@ -373,6 +375,16 @@ def recommended(root: Path, platforms: list[str], providers: list[str]) -> list[
     ]
 
 
+def sign_in_hint(server: Server) -> str:
+    """How to sign in to a tracker (OAuth): once in each CLI, which keeps the token."""
+    if not server.tracker:
+        return ""
+    return (
+        f"Sign in to {server.title} once in each CLI: Claude Code /mcp, "
+        f"Codex `codex mcp login {server.name}`, Antigravity /mcp (Authenticate)."
+    )
+
+
 def preview(server: Server) -> list[str]:
     where = server.url or " ".join((server.command, *server.args))
     lines = [
@@ -389,6 +401,24 @@ def describe(root: Path, platforms: list[str], providers: list[str]) -> list[str
     """What `mobile-harness mcp list` shows."""
     ours = managed(root)
     present = {cli: servers_in(root, cli) for cli in providers if cli in FILES}
+
+    def state(server: Server) -> str:
+        added = [c for c in present if server.name in ours.get(c, {})]
+        yours = [
+            c
+            for c, names in present.items()
+            if c not in added and _same_server(server, list(names))
+        ]
+        found = []
+        if added:
+            found.append(f"added for {', '.join(added)}")
+        if yours:
+            found.append(f"yours in {', '.join(yours)}")
+        problems = missing_needs(server)
+        if problems:
+            found.append("; ".join(problems))
+        return ", ".join(found) if found else "not added"
+
     lines = []
     for tier, title in (("core", "Recommended"), ("optional", "Optional")):
         group = [s for s in for_platforms(platforms) if s.tier == tier]
@@ -396,24 +426,14 @@ def describe(root: Path, platforms: list[str], providers: list[str]) -> list[str
             continue
         lines.append(f"{title} for this project:")
         for server in group:
-            added = [c for c in present if server.name in ours.get(c, {})]
-            yours = [
-                c
-                for c, names in present.items()
-                if c not in added and _same_server(server, list(names))
-            ]
-            state = []
-            if added:
-                state.append(f"added for {', '.join(added)}")
-            if yours:
-                state.append(f"yours in {', '.join(yours)}")
-            problems = missing_needs(server)
-            if problems:
-                state.append("; ".join(problems))
             lines.append(f"  {server.label}: {server.about}")
-            lines.append(f"    {', '.join(state) if state else 'not added'}")
+            lines.append(f"    {state(server)}")
     if not lines:
         lines.append("No MCP servers in the catalog fit this project's platforms yet.")
+    lines.append("Ticket trackers (mobile-harness tickets):")
+    for server in (s for s in SERVERS if s.tracker):
+        lines.append(f"  {server.label}: {server.about}")
+        lines.append(f"    {state(server)}")
     own = user_connections()
     if own:
         lines.append("Your connections (mobile-harness connections):")

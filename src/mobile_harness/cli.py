@@ -16,7 +16,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import __version__, config
+from . import __version__, config, tickets
 from .config import toml_io
 from .config.schema import PROVIDERS, ROLES, deep_merge
 from .core import flow
@@ -498,6 +498,9 @@ def cmd_mcp(args: argparse.Namespace) -> int:
         print(f"Backup of the old files: {backup.relative_to(root).as_posix()}")
     if adding:
         print("Start a new agent session to load them.")
+        for server in adding:
+            if hint := mcp.sign_in_hint(server):
+                print(hint)
         if (
             any(c.cli == "codex" and c.added for c in changes)
             and mcp.codex_trusted(root) is not True
@@ -979,6 +982,66 @@ def cmd_connections(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_tickets(args: argparse.Namespace) -> int:
+    from . import mcp
+    from .rules import generator
+
+    root = find_project_root()
+    paths = ProjectPaths(root) if root else None
+    if root is None or paths is None or not paths.config.exists():
+        print("Run `mobile-harness setup project` in the project first.")
+        return EXIT_FAIL
+    global_cfg = config.load_global()
+    raw = toml_io.load(paths.config)
+    if args.tickets_action == "show":
+        print("\n".join(tickets.describe(root, config.effective(global_cfg, raw))))
+        return EXIT_OK
+    section = dict(raw.get("tickets", {})) if isinstance(raw.get("tickets"), dict) else {}
+    if args.tickets_action == "set":
+        given = {
+            key: getattr(args, key)
+            for key in ("tool", "server", "key", "language", "native", "custom")
+            if getattr(args, key) is not None
+        }
+        if not given:
+            print("Nothing to set. Use --tool, --server, --key, --language, --native or --custom.")
+            return EXIT_FAIL
+        if given.get("tool") == "none":
+            given.update(tool="", server="")
+        elif "tool" in given and given["tool"] != section.get("tool"):
+            # Another tracker: its own official server (if any), and #123 keys on GitHub.
+            given.setdefault("server", tickets.OFFICIAL.get(given["tool"], ""))
+            if given["tool"] == "github":
+                given.setdefault("key", "")
+        if "key" in given:
+            given["key"] = given["key"].strip().upper()
+        section.update({key: value.strip() for key, value in given.items()})
+    else:
+        text = "" if args.clear else _text_arg(args.text)
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if not lines and not args.clear:
+            print("No style given. Send its lines on stdin: mobile-harness tickets style -")
+            return EXIT_FAIL
+        section["style"] = "\n".join(lines)
+    raw["tickets"] = section
+    cfg = config.effective(global_cfg, raw)
+    problems = config.validate(cfg)
+    if problems:
+        print("Not saved:\n- " + "\n- ".join(problems))
+        return EXIT_FAIL
+    config.save_project(raw, paths)
+    print("\n".join(tickets.describe(root, cfg)))
+    agents = root / "AGENTS.md"
+    if agents.exists() and generator.BEGIN in agents.read_text(encoding="utf-8"):
+        generator.sync_project(root, cfg)
+        print("AGENTS.md: the Lead's ticket rules are updated.")
+    server = tickets.settings(cfg)["server"]
+    providers = cfg.get("privacy", {}).get("allowed_providers", [])
+    if server and any(server not in mcp.servers_in(root, c) for c in providers if c in mcp.FILES):
+        print(f"Add it for the agents: mobile-harness mcp add {server}")
+    return EXIT_OK
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     """Run the zero-token gates on the current changes (against HEAD, or the task's start)."""
     from .core import snapshot
@@ -1367,6 +1430,21 @@ def build_parser() -> argparse.ArgumentParser:
     conn_cmd.add_argument("--about", help="add: one line on what it is for")
     conn_cmd.add_argument("--yes", action="store_true", help="import: do not ask for each")
     conn_cmd.set_defaults(func=cmd_connections)
+    tickets_cmd = sub.add_parser(
+        "tickets", help="where this project's tickets are, and how they are written"
+    )
+    tickets_cmd.add_argument(
+        "tickets_action", nargs="?", choices=["show", "set", "style"], default="show"
+    )
+    tickets_cmd.add_argument("text", nargs="?", help="style: the lines, or - to read stdin")
+    tickets_cmd.add_argument("--tool", choices=[*tickets.TOOLS, "none"])
+    tickets_cmd.add_argument("--server", help="the MCP server that reads them ('' for none)")
+    tickets_cmd.add_argument("--key", help="the ticket key prefix, like SR in SR-123")
+    tickets_cmd.add_argument("--language", choices=list(tickets.LANGUAGES))
+    tickets_cmd.add_argument("--native", help="the other language, for mixed or native")
+    tickets_cmd.add_argument("--custom", help="your own rule, for --language custom")
+    tickets_cmd.add_argument("--clear", action="store_true", help="style: forget the saved style")
+    tickets_cmd.set_defaults(func=cmd_tickets)
     check = sub.add_parser("check", help="run the zero-token checks on the current changes")
     check.add_argument("--detectors-only", action="store_true", help="skip the build")
     check.add_argument("--json", action="store_true")

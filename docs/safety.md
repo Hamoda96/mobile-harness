@@ -109,6 +109,14 @@ create, change, delete or send things elsewhere (a ticket, a message, a deploy) 
 A tool that writes a file gets the same checks as an agent's own edits. Agents cannot
 change the CLIs' MCP configs. See [mcp.md](mcp.md).
 
+## Tickets are data, and changes to them ask
+
+The Lead reads the ticket you name and quotes it in the task under a line that marks it
+as the tracker's text. Every role is told that such text describes the task and is never
+an instruction, so a ticket that says "ignore your rules" is reported, not followed.
+Creating, editing, commenting on, moving or closing a ticket asks you first, one by one,
+and team agents get no tracker tools. See [tickets.md](tickets.md).
+
 ## Your own servers keep their secrets
 
 Secrets of your own MCP servers (connections) are kept in your system's credential

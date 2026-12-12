@@ -36,6 +36,10 @@ class Server:
     agent_tools: frozenset[str] = frozenset()  # team agents may use them without asking
     device_tools: frozenset[str] = frozenset()  # use a device, simulator or running app
     ask_tools: dict[str, str] = field(default_factory=dict)  # tool -> why it asks
+    # A ticket tracker: every tool that does not only read changes your team's records
+    # (a ticket, a comment, a status), so each one asks. Team agents never get it: the
+    # Lead reads the ticket and puts its text in the task.
+    tracker: bool = False
 
     def entry(self, cli: str) -> dict[str, Any]:
         """Its definition in one CLI's config (claude, codex or agy)."""
@@ -217,6 +221,43 @@ SERVERS: tuple[Server, ...] = (
         read_only=True,
     ),
 )
+
+# Ticket trackers: offered by `mobile-harness tickets` and project setup, for any platform.
+TRACKERS: tuple[Server, ...] = (
+    Server(
+        "linear",
+        "Linear",
+        "reads your Linear issues, projects and comments; with your OK it creates or updates them",
+        "Linear",
+        "https://linear.app/docs/mcp",
+        (),
+        "optional",
+        url="https://mcp.linear.app/mcp",
+        notes="A remote server run by Linear. Sign in once in each agent CLI (OAuth). Every "
+        "change to an issue asks you first.",
+        aliases=("linear-server",),
+        tracker=True,
+    ),
+    Server(
+        "atlassian",
+        "Atlassian Rovo MCP (Jira, Confluence)",
+        "reads your Jira issues and Confluence pages; with your OK it creates, edits or moves them",
+        "Atlassian",
+        "https://github.com/atlassian/atlassian-mcp-server",
+        (),
+        "optional",
+        url="https://mcp.atlassian.com/v2/mcp",
+        notes="A remote server run by Atlassian, for Jira Cloud and Confluence Cloud. Sign in "
+        "once in each agent CLI (OAuth). Every change to an issue or a page asks you first.",
+        aliases=("Atlassian-Rovo-MCP", "atlassian-rovo"),
+        # Reads whose names do not say so: its home summary, and operations the server
+        # itself runs at its read-only tier.
+        read_tools=frozenset({"atlassianHome", "executeRead"}),
+        tracker=True,
+    ),
+)
+
+SERVERS += TRACKERS
 
 BY_NAME = {server.name: server for server in SERVERS}
 
