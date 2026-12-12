@@ -111,7 +111,7 @@ class DetectorTests(TempHomeTestCase):
 
     def test_deleted_test_and_snapshot(self) -> None:
         (self.root / "app/src/test/java/app/OrderTest.kt").unlink()
-        self.write("app/src/test/snapshots/images/home.png", "new-bytes")
+        self.write("app/src/test/snapshots/images/home.png", "re-recorded png bytes")
         text = self.messages()
         self.assertIn("test file was deleted", text)
         self.assertIn("snapshot, golden image or lint baseline", text)

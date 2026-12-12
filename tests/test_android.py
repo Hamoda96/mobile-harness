@@ -181,7 +181,8 @@ class OutputParsingTests(unittest.TestCase):
         output = "\n".join(
             [
                 "> Task :app:compileDebugKotlin FAILED",
-                f"e: file://{root_text}/app/src/main/java/Home.kt:12:5 Unresolved reference 'foo'.",
+                f"e: file:///{root_text.lstrip('/')}/app/src/main/java/Home.kt:12:5 "
+                "Unresolved reference 'foo'.",
                 f"e: {root_text}/app/src/main/java/Old.kt: (7, 3): Type mismatch",
                 f"{root_text}/core/src/A.java:3: error: cannot find symbol",
                 "OrderTest > total() FAILED",
@@ -207,10 +208,11 @@ class StringsParityTests(TempHomeTestCase):
         (res / "values").mkdir(parents=True)
         (res / "values-ar").mkdir(parents=True)
         (res / "values/strings.xml").write_text(
-            '<resources>\n<string name="hi">Hi</string>\n</resources>\n'
+            '<resources>\n<string name="hi">Hi</string>\n</resources>\n', encoding="utf-8"
         )
         (res / "values-ar/strings.xml").write_text(
-            '<resources>\n<string name="hi">أهلا</string>\n</resources>\n'
+            '<resources>\n<string name="hi">أهلا</string>\n</resources>\n',
+            encoding="utf-8",
         )
         git(root, "add", "-A")
         git(root, "commit", "-q", "-m", "init")

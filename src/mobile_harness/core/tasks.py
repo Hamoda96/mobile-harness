@@ -346,9 +346,10 @@ class TaskStore:
 
     def _next_number(self) -> int:
         counter = self.paths.tasks / "counter"
-        number = int(counter.read_text().strip() or 0) + 1 if counter.exists() else 1
+        text = counter.read_text(encoding="utf-8").strip() if counter.exists() else ""
+        number = int(text or 0) + 1
         counter.parent.mkdir(parents=True, exist_ok=True)
-        counter.write_text(str(number))
+        counter.write_text(str(number), encoding="utf-8")
         return number
 
     def create(self, title: str, request: str, task_type: TaskType, size: Size) -> Task:

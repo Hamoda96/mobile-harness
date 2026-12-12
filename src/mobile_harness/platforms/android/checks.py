@@ -21,12 +21,13 @@ ROOT_BUILD_FILES = (
     "settings.gradle.kts",
     "gradle.properties",
 )
+_PATH = r"(?:[A-Za-z]:)?[^\s:][^:]*?"  # an optional Windows drive, then no more colons
 KOTLIN_ERROR = re.compile(
-    r"^e: (?:file://)?(?P<file>[^\s:][^:]*?\.(?:kt|kts|java)):(?:\s*\()?(?P<line>\d+)[:,]\s*"
-    r"(?P<col>\d+)\)?:?\s*(?P<msg>.+)$"
+    r"^e: (?:file://)?(?:/(?=[A-Za-z]:))?(?P<file>" + _PATH + r"\.(?:kt|kts|java))"
+    r":(?:\s*\()?(?P<line>\d+)[:,]\s*(?P<col>\d+)\)?:?\s*(?P<msg>.+)$"
 )
-JAVA_ERROR = re.compile(r"^(?P<file>[^\s:][^:]*?\.java):(?P<line>\d+): error: (?P<msg>.+)$")
-LINT_ERROR = re.compile(r"^(?P<file>[^\s:][^:]*?):(?P<line>\d+): Error: (?P<msg>.+)$")
+JAVA_ERROR = re.compile(r"^(?P<file>" + _PATH + r"\.java):(?P<line>\d+): error: (?P<msg>.+)$")
+LINT_ERROR = re.compile(r"^(?P<file>" + _PATH + r"):(?P<line>\d+): Error: (?P<msg>.+)$")
 TEST_FAILED = re.compile(r"^(?P<test>[\w.$]+ > .+) FAILED$")
 TASK_FAILED = re.compile(r"^> Task (?P<task>\S+) FAILED$")
 ENVIRONMENT = re.compile(
@@ -158,7 +159,8 @@ def parse_output(text: str, root: Path) -> list[Problem]:
 
     def relative(path: str) -> str:
         path = path.replace("\\", "/")
-        return path[len(root_text) + 1 :] if path.startswith(root_text + "/") else path
+        inside = path.lower().startswith(root_text.lower() + "/")  # drive letters vary in case
+        return path[len(root_text) + 1 :] if inside else path
 
     for raw in text.splitlines():
         line = raw.strip()

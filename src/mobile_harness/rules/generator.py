@@ -102,7 +102,9 @@ def sync_project(root: Path, cfg: dict[str, Any]) -> list[str]:
         language=lead.get("language_label") or lead.get("language") or "English",
     )
     record_path = _created_record(paths)
-    created = set(json.loads(record_path.read_text())) if record_path.exists() else set()
+    created = (
+        set(json.loads(record_path.read_text(encoding="utf-8"))) if record_path.exists() else set()
+    )
     changes = []
     agents = root / "AGENTS.md"
     if upsert_block(agents, body):
@@ -119,14 +121,16 @@ def sync_project(root: Path, cfg: dict[str, Any]) -> list[str]:
             created.add("CLAUDE.md")
             snapshot.ensure_excluded(root, "/CLAUDE.md")
         changes.append("CLAUDE.md: imports AGENTS.md (Claude Code reads this file)")
-    record_path.write_text(json.dumps(sorted(created)))
+    record_path.write_text(json.dumps(sorted(created)), encoding="utf-8")
     return changes
 
 
 def remove_project(root: Path) -> list[str]:
     paths = ProjectPaths(root)
     record_path = _created_record(paths)
-    created = set(json.loads(record_path.read_text())) if record_path.exists() else set()
+    created = (
+        set(json.loads(record_path.read_text(encoding="utf-8"))) if record_path.exists() else set()
+    )
     removed = []
     for name in ("AGENTS.md", "CLAUDE.md"):
         if remove_block(root / name, delete_if_empty=name in created):

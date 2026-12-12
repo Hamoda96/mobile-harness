@@ -791,7 +791,8 @@ def release_runner(h: Harness, task: Task) -> None:
     for base in (h.store.active_dir, h.store.done_dir):
         path = base / task.id / "runner.json"
         try:
-            if path.exists() and int(json.loads(path.read_text())["pid"]) == os.getpid():
+            info = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+            if int(info.get("pid", -1)) == os.getpid():
                 path.unlink()
         except (OSError, ValueError, KeyError):
             continue
