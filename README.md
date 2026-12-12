@@ -14,9 +14,9 @@
   <img alt="No telemetry" src="https://img.shields.io/badge/telemetry-none-brightgreen.svg">
 </p>
 
-> **Status: pre-release, built in the open.** v0.1 (the core and Android) is in progress, and
-> this page describes it. iOS, KMP, Flutter and React Native follow (see the [roadmap](#roadmap)).
-> Watch the repository to hear when v0.1 ships.
+> **Status: pre-release, built in the open.** v0.1 (the core and Android) is complete and is
+> being tried on a real app before its first release. iOS, KMP, Flutter and React Native
+> follow (see the [roadmap](#roadmap)). Watch the repository to hear when v0.1 ships.
 
 ---
 
@@ -89,7 +89,8 @@ translations, hardcoded text, RTL) already read every platform's files.
 ## Quickstart
 
 > Requires Python 3.11+, git, and at least one of: Claude Code, Codex CLI, Antigravity CLI.
-> Not on PyPI yet: v0.1 will be the first release.
+> Not on PyPI yet: v0.1 will be the first release. Until then, install from GitHub with
+> `pipx install git+https://github.com/Hamoda96/mobile-harness`.
 
 ```bash
 pipx install mobile-harness        # or: uv tool install mobile-harness
