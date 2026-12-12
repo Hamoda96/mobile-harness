@@ -40,6 +40,7 @@ flowchart TB
 | `platforms/` | Platform detection, and the Android adapter (project model, impacted modules, Gradle, output parsing, doctor). |
 | `rules/` | The Lead's instructions and the role prompts, and the files they are written to. |
 | `setup/`, `doctor.py`, `scan.py` | Setup questions, health checks, and the project summary agents read first. |
+| `coexist.py` | Other agent setups in the project, and pausing the older Android kit's agy hooks. |
 | `redact.py`, `debuglog.py` | Secret masking, and the local debug log. |
 
 ## Files on disk

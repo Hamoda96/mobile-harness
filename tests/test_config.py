@@ -81,6 +81,15 @@ class SchemaTests(unittest.TestCase):
         same = deep_merge(DEFAULT_GLOBAL, {"roles": {"qa": {"providers": ["agy"]}}})
         self.assertTrue(warnings(same))
         self.assertEqual(warnings(DEFAULT_GLOBAL), [])
+        # With agy left out of a project, Codex writes the code and would review it too.
+        no_agy = deep_merge(
+            DEFAULT_GLOBAL,
+            {
+                "roles": {"implementer": {"providers": ["agy", "codex"]}},
+                "privacy": {"allowed_providers": ["claude", "codex"]},
+            },
+        )
+        self.assertTrue(warnings(no_agy))
 
 
 class MigrationTests(unittest.TestCase):

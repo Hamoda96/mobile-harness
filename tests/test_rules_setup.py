@@ -86,6 +86,29 @@ class HookTests(TempHomeTestCase):
             self.assertTrue(generator.uninstall_hook(cli, home))
             self.assertFalse(generator.hook_installed(cli, home))
 
+    def test_agy_hooks_use_its_global_file_and_a_group_of_their_own(self) -> None:
+        home = self.tmp / "user"
+        path = home / ".gemini" / "config" / "hooks.json"
+        self.assertEqual(generator.hook_files(home)["agy"], path)
+        theirs = {"my-linter": {"PostToolUse": [{"matcher": "*", "hooks": []}]}}
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(theirs), encoding="utf-8")
+        generator.install_hook("agy", home)
+        generator.install_hook("agy", home)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(set(data), {"my-linter", generator.AGY_GROUP})
+        group = data[generator.AGY_GROUP]
+        self.assertTrue(group["enabled"])
+        [entry] = group["PreToolUse"]
+        self.assertEqual(entry["matcher"], "*")
+        self.assertIn("mobile_harness guard agy", entry["hooks"][0]["command"])
+        group["enabled"] = False
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertFalse(generator.hook_installed("agy", home), "a switched-off group is off")
+        self.assertTrue(generator.uninstall_hook("agy", home))
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), theirs)
+        self.assertFalse(generator.uninstall_hook("agy", home))
+
     def test_a_broken_settings_file_is_left_alone(self) -> None:
         home = self.tmp / "user"
         settings = home / ".claude" / "settings.json"

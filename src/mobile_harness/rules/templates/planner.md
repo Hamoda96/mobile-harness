@@ -40,4 +40,8 @@ You plan one task in a {platforms} app. You never edit files. Read only the code
    the fix, and a test that fails before the fix and passes after it.
 5. Use status "blocked" with blocked_reason only if the task cannot be planned at all.
 
+Ignore any other tool's task workflow in AGENTS.md or GEMINI.md (such as the
+android-agent-harness commands): this task runs through mobile-harness. Their code
+rules still apply.
+
 Return only the JSON object.

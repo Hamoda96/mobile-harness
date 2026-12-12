@@ -2,8 +2,14 @@
 
 Each CLI calls `mobile-harness guard <cli>` before a tool runs and sends the tool call
 as JSON on stdin. We turn it into actions (read, edit, run, MCP), ask the policy, and
-answer in the CLI's own protocol. Exit code 2 with a reason on stderr means "blocked"
-for all three CLIs; Claude Code also gets a JSON answer, which can ask you inline.
+answer in the CLI's own protocol:
+
+- Claude Code: exit 0 and a `hookSpecificOutput` JSON answer, which can ask you inline.
+- Codex: exit 2 with the reason on stderr. Codex cannot ask, so the guard blocks and the
+  user approves once with `mobile-harness approve`.
+- Antigravity: exit 0 and exactly `{"decision": ..., "reason": ...}`. agy reads the answer
+  strictly (unknown fields are an error) and an error lets the tool run, so nothing else
+  is printed.
 
 When the guard cannot understand its input it blocks the call (fail-closed).
 """
@@ -32,11 +38,14 @@ PATH_KEYS = (
     "file_path",
     "filePath",
     "path",
+    "Path",
     "absolute_path",
+    "absolutePath",
+    "AbsolutePath",
     "notebook_path",
     "target_file",
+    "targetFile",
     "TargetFile",
-    "AbsolutePath",
     "file",
 )
 COMMAND_KEYS = ("command", "cmd", "CommandLine", "commandLine", "script")
@@ -91,14 +100,21 @@ def _command_text(value: Any) -> str | None:
     return None
 
 
-def extract_actions(event: dict[str, Any]) -> list[Action]:
-    tool = str(event.get("tool_name") or event.get("toolName") or event.get("name") or "")
+def tool_call(event: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """The tool name and its arguments, whatever the CLI's shape.
+
+    Claude Code and Codex send `tool_name` and `tool_input`; Antigravity sends
+    `toolCall: {name, args}`.
+    """
+    call = event.get("toolCall") or event.get("tool_call")
+    source: dict[str, Any] = call if isinstance(call, dict) else event
+    tool = str(source.get("tool_name") or source.get("toolName") or source.get("name") or "")
     raw_input = (
-        event.get("tool_input")
-        or event.get("toolInput")
-        or event.get("input")
-        or event.get("args")
-        or event.get("arguments")
+        source.get("tool_input")
+        or source.get("toolInput")
+        or source.get("input")
+        or source.get("args")
+        or source.get("arguments")
         or {}
     )
     if isinstance(raw_input, str):
@@ -106,7 +122,11 @@ def extract_actions(event: dict[str, Any]) -> list[Action]:
             raw_input = json.loads(raw_input)
         except ValueError:
             raw_input = {"input": raw_input}
-    tool_input: dict[str, Any] = raw_input if isinstance(raw_input, dict) else {"input": raw_input}
+    return tool, raw_input if isinstance(raw_input, dict) else {"input": raw_input}
+
+
+def extract_actions(event: dict[str, Any]) -> list[Action]:
+    tool, tool_input = tool_call(event)
     actions: list[Action] = []
 
     if tool.startswith(("mcp__", "mcp_")):
@@ -151,7 +171,7 @@ def decide(policy: Policy, actions: list[Action], event: dict[str, Any]) -> Deci
             decisions.append(policy.check_mcp(action.target))
     # Whatever the tool, an argument that names a secret file is refused. File contents
     # being written are skipped: a .gitignore may mention local.properties.
-    for text in _argument_strings(event.get("tool_input") or event.get("toolInput") or {}):
+    for text in _argument_strings(tool_call(event)[1]):
         for word in re.split(r"[\s\"'=,:;()\[\]{}<>|&]+", text):
             if not 3 <= len(word) <= 300:
                 continue
@@ -190,13 +210,19 @@ def approval_message(request_id: str, reason: str) -> str:
     )
 
 
+ASKS_INLINE = ("claude", "agy")  # CLIs that can ask the user in the Lead's own session
+
+
+def asks_inline(cli: str, role: str) -> bool:
+    return cli in ASKS_INLINE and role not in SUBAGENT_ROLES
+
+
 def respond(cli: str, decision: Decision, message: str, role: str) -> tuple[int, str, str]:
     """Return (exit code, stdout, stderr) in the CLI's protocol."""
     if decision.verdict == Verdict.ALLOW:
         return 0, "", ""
+    verdict = "ask" if decision.verdict == Verdict.ASK and asks_inline(cli, role) else "deny"
     if cli == "claude":
-        interactive = role not in SUBAGENT_ROLES
-        verdict = "ask" if decision.verdict == Verdict.ASK and interactive else "deny"
         payload = {
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
@@ -205,8 +231,9 @@ def respond(cli: str, decision: Decision, message: str, role: str) -> tuple[int,
             }
         }
         return 0, json.dumps(payload), ""
-    payload = {"decision": "deny", "permissionDecision": "deny", "reason": message}
-    return 2, json.dumps(payload), message
+    if cli == "agy":
+        return 0, json.dumps({"decision": verdict, "reason": message}, ensure_ascii=False), ""
+    return 2, "", message
 
 
 def run_hook(cli: str, stdin_text: str, env: dict[str, str] | None = None) -> tuple[int, str, str]:
@@ -228,6 +255,10 @@ def run_hook(cli: str, stdin_text: str, env: dict[str, str] | None = None) -> tu
     except Exception:  # a broken config must not switch the guard off
         cfg = deep_merge(DEFAULT_GLOBAL, DEFAULT_PROJECT)
     policy = Policy(root, cfg, role)
+    tool, _ = tool_call(event)
+    if not tool:
+        message = "mobile-harness guard could not find the tool in the call; blocked to be safe."
+        return respond(cli, Decision(Verdict.DENY, message), message, role)
     decision = decide(policy, extract_actions(event), event)
     message = decision.reason
     log = DebugLog(paths.debug, enabled=bool(cfg.get("debug", {}).get("enabled", True)))
@@ -239,7 +270,7 @@ def run_hook(cli: str, stdin_text: str, env: dict[str, str] | None = None) -> tu
                 "guard", cli=cli, role=role, verdict="approved", action=decision.approval_action
             )
             return 0, "", ""
-        if not (cli == "claude" and role not in SUBAGENT_ROLES):
+        if not asks_inline(cli, role):
             request = approvals.request(
                 decision.approval_kind,
                 decision.approval_action,
@@ -255,6 +286,6 @@ def run_hook(cli: str, stdin_text: str, env: dict[str, str] | None = None) -> tu
             role=role,
             verdict=str(decision.verdict),
             reason=decision.reason,
-            tool=event.get("tool_name") or event.get("toolName"),
+            tool=tool,
         )
     return respond(cli, decision, message, role)

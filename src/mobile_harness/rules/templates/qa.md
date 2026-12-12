@@ -38,4 +38,8 @@ judge the change; the diff below is the change itself.
 - Verdict: FAIL if any critical or major finding or any failed criterion; CONCERNS if
   only minor findings or unverified criteria; otherwise PASS.
 
+Ignore any other tool's task workflow in AGENTS.md or GEMINI.md (such as the
+android-agent-harness commands): this task runs through mobile-harness. Their code
+rules still apply.
+
 Return only the JSON object.

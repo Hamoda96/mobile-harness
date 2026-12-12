@@ -6,7 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .. import config
+from .. import coexist, config
 from ..config.schema import DEFAULT_GLOBAL, DEFAULT_PROJECT, PROVIDERS, TESTERS, deep_merge
 from ..core import snapshot
 from ..paths import ProjectPaths, global_config_path
@@ -22,7 +22,6 @@ ROLE_HELP = {
     "implementer": "Implementer (writes the code)",
     "qa": "QA (reviews the change; best from a different vendor than the Implementer)",
 }
-OTHER_HARNESS_MARKERS = ("agent-harness", "harness-rules", ".harness/", "GIT_POLICY")
 
 
 def setup_global(p: Prompter) -> dict[str, Any]:
@@ -106,15 +105,45 @@ def setup_global(p: Prompter) -> dict[str, Any]:
     return cfg
 
 
-def _other_harness(root: Path) -> str | None:
-    for name in ("AGENTS.md", "CLAUDE.md", "GEMINI.md"):
-        path = root / name
-        if path.exists():
-            text = path.read_text(encoding="utf-8", errors="ignore")
-            outside = text.split(generator.BEGIN)[0] if generator.BEGIN in text else text
-            if any(marker in outside for marker in OTHER_HARNESS_MARKERS):
-                return name
-    return None
+def _other_setups(p: Prompter, root: Path, cfg: dict[str, Any], lead: str) -> None:
+    """Show other agent setups and, if the old kit would block agy, let the user decide."""
+    found = coexist.detect(root)
+    for line in coexist.describe(found):
+        p.say(line)
+    if not found.blocks_agy():
+        return
+    allowed = cfg["privacy"]["allowed_providers"]
+    if "agy" not in allowed:
+        p.say("agy is not used in this project, so the kit's agy hooks do not get in its way.")
+        return
+    guarded = generator.hook_installed("agy")
+    options = []
+    if len(allowed) > 1:
+        options.append(coexist.KEEP)
+    if guarded:
+        options.append(coexist.PAUSE)
+    options.append(coexist.LEAVE)
+    if not guarded:
+        p.say(
+            "Pausing the kit's hooks needs the mobile-harness guard in agy first, so agy is never "
+            "left without one: `mobile-harness rules sync --hooks`, then "
+            "`mobile-harness coexist pause`."
+        )
+    choice = p.choose("What should mobile-harness do about the kit?", options, options[0])
+    if choice == coexist.KEEP:
+        cfg["privacy"]["allowed_providers"] = [name for name in allowed if name != "agy"]
+        p.say("agy will not be used in this project. Nothing of the kit was changed.")
+        if lead == "agy":
+            p.say("Your Lead is agy: in this project, talk to Claude or Codex instead.")
+    elif choice == coexist.PAUSE:
+        paused = coexist.pause_kit_hooks(root)
+        p.say(
+            f"Paused the kit's agy hooks: {', '.join(paused) or 'none were on'}. The kit's own "
+            "doctor may report .agents/hooks.json as edited. Undo: `mobile-harness coexist "
+            "resume`."
+        )
+    else:
+        p.say("Left as it is. `mobile-harness doctor` will remind you that agy is blocked here.")
 
 
 def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
@@ -172,12 +201,7 @@ def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
             "Which ones may?", allowed, allowed[:1]
         )
 
-    other = _other_harness(root)
-    if other:
-        p.say(
-            f"Note: {other} has rules from another agent harness. mobile-harness adds its own "
-            "block and leaves yours alone; check that the two do not contradict each other."
-        )
+    _other_setups(p, root, cfg, global_cfg.get("lead", {}).get("provider", ""))
 
     paths.ensure()
     snapshot.ensure_excluded(root)

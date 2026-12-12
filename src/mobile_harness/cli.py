@@ -396,15 +396,61 @@ def cmd_debug(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_coexist(args: argparse.Namespace) -> int:
+    from . import coexist
+    from .rules import generator
+
+    root = find_project_root()
+    if root is None:
+        print("Run this inside your app's git repository.")
+        return EXIT_FAIL
+    if args.coexist_action == "status":
+        found = coexist.detect(root)
+        print("\n".join(coexist.describe(found)) or "No other agent setup found.")
+        return EXIT_OK
+    if not sys.stdin.isatty():
+        print("This changes another tool's settings: run it in your own terminal.")
+        return EXIT_FAIL
+    if args.coexist_action == "resume":
+        turned_on = coexist.resume_kit_hooks(root)
+        print(
+            f"Turned the kit's agy hooks back on: {', '.join(turned_on)}"
+            if turned_on
+            else "Nothing to resume: mobile-harness had not paused any hooks."
+        )
+        return EXIT_OK
+    found = coexist.detect(root)
+    if not found.kit:
+        print(f"The older {coexist.KIT} kit is not installed here.")
+        return EXIT_FAIL
+    if not generator.hook_installed("agy"):
+        print(
+            "Install the mobile-harness guard in agy first, so agy is never left without one: "
+            "mobile-harness rules sync --hooks"
+        )
+        return EXIT_FAIL
+    paused = coexist.pause_kit_hooks(root)
+    print(
+        f"Paused the kit's agy hooks: {', '.join(paused)}"
+        if paused
+        else "The kit's agy hooks are already off."
+    )
+    return EXIT_OK
+
+
 def cmd_uninstall(args: argparse.Namespace) -> int:
     import shutil
 
+    from . import coexist
     from .rules import generator
 
     root = find_project_root()
     if root is not None:
         for name in generator.remove_project(root):
             print(f"removed the mobile-harness block from {name}")
+        turned_on = coexist.resume_kit_hooks(root)
+        if turned_on:
+            print(f"turned the {coexist.KIT} kit's agy hooks back on: {', '.join(turned_on)}")
         if args.purge:
             shutil.rmtree(ProjectPaths(root).dir, ignore_errors=True)
             print("deleted .mobile-harness/")
@@ -521,6 +567,14 @@ def build_parser() -> argparse.ArgumentParser:
     debug.add_argument("--days", type=int, default=3)
     debug.add_argument("--all", action="store_true", help="clean: delete every log file")
     debug.set_defaults(func=cmd_debug)
+
+    coexist_cmd = sub.add_parser(
+        "coexist", help="other agent setups in this project, such as the older Android kit"
+    )
+    coexist_cmd.add_argument(
+        "coexist_action", nargs="?", choices=["status", "pause", "resume"], default="status"
+    )
+    coexist_cmd.set_defaults(func=cmd_coexist)
 
     uninstall = sub.add_parser("uninstall", help="remove what mobile-harness added")
     uninstall.add_argument("--hooks", action="store_true", help="also the guard hooks")
