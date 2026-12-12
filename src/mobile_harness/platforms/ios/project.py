@@ -174,8 +174,12 @@ def _rel(root: Path, path: Path) -> str | None:
 def read_targets(root: Path, xcodeproj: Path) -> tuple[list[Target], bool]:
     """The targets of one .xcodeproj. Raises plist.ParseError for a broken file."""
     data = plist.parse(_read(xcodeproj / "project.pbxproj"))
+    if not isinstance(data, dict) or not isinstance(data.get("objects", {}), dict):
+        raise plist.ParseError("it is not an Xcode project file")
     objects: dict[str, Any] = data.get("objects", {})
     project = objects.get(data.get("rootObject", ""), {})
+    if not isinstance(project, dict):
+        project = {}
     project_dir = xcodeproj.parent / project.get("projectDirPath", "")
     project_rel = _rel(root, xcodeproj) or xcodeproj.name
 

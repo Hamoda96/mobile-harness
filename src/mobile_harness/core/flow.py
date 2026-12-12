@@ -25,6 +25,7 @@ from ..debuglog import DebugLog
 from ..detectors import Finding, Severity, run_all
 from ..detectors.base import build_context
 from ..paths import ProjectPaths, find_project_root
+from ..platforms import kmp
 from ..platforms.android import checks as android_checks
 from ..platforms.android import device as android_device
 from ..platforms.android import gates as android_gates
@@ -616,7 +617,11 @@ def _add_smoke(details: dict[str, Any], problems: list[str], smoke: SmokeResult)
 
 def _ios_checks(h: Harness, changed: list[str]) -> CheckResult | None:
     timeout = float(h.cfg.get("limits", {}).get("build_timeout_min", 20)) * 60
-    return ios_checks.check(h.root, changed, h.cfg, timeout_s=timeout)
+    shared = False
+    if "kmp" in h.platforms() and kmp.xcode_uses_kotlin(h.root):
+        project = android_project.load(h.root)
+        shared = project is not None and android_checks.changes_reach_apple(project, changed)
+    return ios_checks.check(h.root, changed, h.cfg, timeout_s=timeout, shared=shared)
 
 
 def _ios_extras(
@@ -649,19 +654,23 @@ def check_step(h: Harness) -> StepResult:
     changed = [c.path for c in snapshot.changed_files(h.root, base, tree)]
     platforms = h.platforms()
     builds: list[tuple[str, CheckResult]] = []
-    if "android" in platforms and (android := _android_checks(h, task, changed)) is not None:
-        builds.append(("Android", android))
+    gradle: CheckResult | None = None
+    if {"android", "kmp"} & set(platforms):
+        gradle = _android_checks(h, task, changed)
+        if gradle is not None:
+            builds.append(("Gradle" if "kmp" in platforms else "Android", gradle))
     if "ios" in platforms and (ios := _ios_checks(h, changed)) is not None:
         builds.append(("iOS", ios))
-    gradle = next((result for name, result in builds if name == "Android"), None)
     findings = run_all(h.root, base, tree)
-    if {"android", "ios"} & set(platforms):
+    if {"android", "ios", "kmp"} & set(platforms):
         ctx = build_context(h.root, base, tree)
         if "android" in platforms:
             findings += android_checks.strings_parity(ctx)
         if "ios" in platforms:
             findings += ios_checks.strings_parity(ctx) + ios_checks.project_file(ctx)
             findings += ios_checks.target_membership(ctx, ios_project.load(h.root))
+        if "kmp" in platforms and (gradle_project := android_project.load(h.root)):
+            findings += kmp.missing_actuals(ctx, android_checks.kmp_modules(gradle_project))
     waived = {d["item"] for d in task.decisions if d["what"] == "waive"}
     critical = [
         f
@@ -697,6 +706,7 @@ def check_step(h: Harness) -> StepResult:
         status,
         gradle=gradle_status,
         builds={name: result.status for name, result in builds},
+        not_built=list(getattr(gradle.plan, "not_built", [])) if gradle else [],
         problems=problems[:50],
         tasks=[step for _, result in builds for step in result.plan.tasks],
         notes=[note for _, result in builds for note in result.notes],
@@ -762,6 +772,7 @@ def qa_step(h: Harness) -> StepResult:
                 checks_text += f"\n{checks[key]['message']}"
         skipped = [name for name, status in checks.get("builds", {}).items() if status == "SKIPPED"]
         checks_text += "".join(f"\n{name} build checks did not run here." for name in skipped)
+        checks_text += "".join(f"\n{line}" for line in checks.get("not_built", []))
     author = task.agents.get("implementer", {}).get("provider")
     prompt = render(
         "qa",
