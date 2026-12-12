@@ -74,6 +74,15 @@ SUPPRESSION = re.compile(
     r"eslint-disable|@ts-ignore|@ts-expect-error|@ts-nocheck|#\s*noqa|#\s*type:\s*ignore|"
     r"tools:ignore=|NOLINT|nolint|detekt:disable",
 )
+# Snapshot tests that write new reference images instead of comparing with them.
+RECORD_IN_TESTS = re.compile(
+    r"\bisRecording\s*=\s*true|\brecord:\s*(?:true|\.all|\.missing)\b|"
+    r"withSnapshotTesting\(\s*record:|\bautoUpdateGoldenFiles\s*=\s*true"
+)
+RECORD_ANYWHERE = re.compile(
+    r"--update-snapshots|--updateSnapshot\b|--update-goldens|roborazzi\.test\.record\s*=\s*true|"
+    r"\brecordRoborazzi\w*|\brecordPaparazzi\w*|\bupdateDebugScreenshotTest\b"
+)
 EMPTY_CATCH = re.compile(
     r"catch\s*(?:\([^)]*\))?\s*\{\s*\}|\.catch\(\s*\(?\w*\)?\s*=>\s*\{\s*\}\s*\)|"
     r"except(?:\s+\w+)?:\s*pass\b",
@@ -160,6 +169,21 @@ def detect(ctx: DiffContext) -> list[Finding]:
                     Severity.WARNING,
                     path,
                     "The lint configuration was changed.",
+                    escalate=True,
+                )
+            )
+        recording = _lines(change, RECORD_ANYWHERE)
+        if test_file:
+            recording += _lines(change, RECORD_IN_TESTS)
+        for number, _ in recording:
+            findings.append(
+                Finding(
+                    NAME,
+                    Severity.CRITICAL,
+                    path,
+                    "Snapshot tests were set to record new reference images.",
+                    line=number,
+                    hint="Only the user records new references, after looking at the change.",
                     escalate=True,
                 )
             )

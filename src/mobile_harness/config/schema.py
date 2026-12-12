@@ -126,6 +126,9 @@ DEFAULT_PROJECT: dict[str, Any] = {
     },
     "locales": {"supported": ["en"]},
     "checks": {"definition_of_done": list(DEFAULT_DONE)},
+    # iOS: the scheme checks build and test ("" = the app's scheme) and the simulator
+    # ("" = an iPhone on the newest iOS).
+    "ios": {"scheme": "", "simulator": ""},
     # architecture.<platform> = a profile id, or "existing" for the project's own pattern.
     "architecture": {},
 }

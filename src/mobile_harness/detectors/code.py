@@ -23,7 +23,11 @@ THEME_FILES = (
 )
 COMPOSE_TEXT = re.compile(r"\bText\(\s*(?:text\s*=\s*)?\"([^\"$]{3,})\"")
 XML_TEXT = re.compile(r"android:(?:text|hint|contentDescription)=\"(?!@)([^\"]{3,})\"")
-SWIFTUI_TEXT = re.compile(r"\b(?:Text|Button|Label)\(\s*\"([^\"\\]{3,})\"")
+# SwiftUI's Text("...") is localized by itself (LocalizedStringKey); UIKit's is not.
+UIKIT_TEXT = re.compile(
+    r"\.(?:text|title|placeholder|accessibilityLabel)\s*=\s*\"([^\"\\]{3,})\"|"
+    r"setTitle\(\s*\"([^\"\\]{3,})\"|UIAlert(?:Controller|Action)\(\s*title:\s*\"([^\"\\]{3,})\""
+)
 FLUTTER_TEXT = re.compile(r"\bText\(\s*'([^'$]{3,})'|\bText\(\s*\"([^\"$]{3,})\"")
 RN_TEXT = re.compile(r"<Text[^>]*>\s*([A-Za-z][^<{]{2,})</Text>")
 HARD_COLOR = re.compile(
@@ -35,9 +39,21 @@ RTL = re.compile(
     r"layout_marginRight|gravity=\"(?:left|right)\"|TextAlign\.(?:Left|Right)\b|"
     r"Alignment\.(?:CenterStart|TopLeft|BottomLeft)\b|\.padding\(\s*(?:left|right)\s*=|"
     r"EdgeInsets\.only\(\s*(?:left|right):|EdgeInsets\.fromLTRB|Alignment\.(?:centerLeft|centerRight)|"
-    r"\b(?:marginLeft|marginRight|paddingLeft|paddingRight|left|right):\s*\d"
+    r"\b(?:marginLeft|marginRight|paddingLeft|paddingRight|left|right):\s*\d|"
+    r"\b(?:left|right)Anchor\b|NSTextAlignment\.(?:left|right)\b|"
+    r"(?:textAlignment|contentHorizontalAlignment)\s*=\s*\.(?:left|right)\b"
 )
 UI_SUFFIXES = (".kt", ".java", ".xml", ".swift", ".dart", ".tsx", ".jsx", ".js", ".ts")
+TEXT = {
+    ".kt": (COMPOSE_TEXT,),
+    ".xml": (XML_TEXT,),
+    ".swift": (UIKIT_TEXT,),
+    ".dart": (FLUTTER_TEXT,),
+    ".tsx": (RN_TEXT,),
+    ".jsx": (RN_TEXT,),
+    ".js": (RN_TEXT,),
+    ".ts": (RN_TEXT,),
+}
 
 
 def detect(ctx: DiffContext) -> list[Finding]:
@@ -64,10 +80,7 @@ def detect(ctx: DiffContext) -> list[Finding]:
             stripped = text.strip()
             if stripped.startswith(("//", "*", "#", "<!--", "import ", "Log.", "print(")):
                 continue
-            if any(
-                p.search(text)
-                for p in (COMPOSE_TEXT, XML_TEXT, SWIFTUI_TEXT, FLUTTER_TEXT, RN_TEXT)
-            ):
+            if any(p.search(text) for p in TEXT.get(change.suffix, ())):
                 findings.append(
                     Finding(
                         "i18n",

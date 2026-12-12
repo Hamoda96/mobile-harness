@@ -22,6 +22,9 @@ from ..paths import ProjectPaths, global_config_path
 from ..platforms.android import gates as android_gates
 from ..platforms.android import project as android_project
 from ..platforms.detect import detect
+from ..platforms.ios import project as ios_project
+from ..platforms.ios import simulator as ios_simulator
+from ..platforms.ios import stack as ios_stack
 from ..providers import REGISTRY
 from ..providers import models as provider_models
 from ..rules import generator
@@ -274,6 +277,37 @@ def _architecture(p: Prompter, root: Path, cfg: dict[str, Any], platforms: list[
         table[platform] = ask_architecture(p, report, table.get(platform))
 
 
+def _ios(p: Prompter, root: Path, cfg: dict[str, Any]) -> None:
+    """Which scheme the iOS checks use, and what the project file means for agents."""
+    project = ios_project.load(root)
+    if project is None:
+        return
+    ios = cfg.setdefault("ios", {})
+    if project.targets:
+        p.say(ios_stack.project_file_line(project).removeprefix("- ").removesuffix(" [detected]"))
+    names = project.scheme_names()
+    if len(names) > 1:
+        current = ios.get("scheme") or getattr(project.scheme(), "name", names[0])
+        ios["scheme"] = p.choose(
+            "Which scheme should iOS checks build and test?",
+            names,
+            current if current in names else names[0],
+        )
+    elif names:
+        ios["scheme"] = names[0]
+    if not ios_simulator.on_mac():
+        p.say("iOS checks need a Mac with Xcode; on this computer they are skipped.")
+        return
+    chosen = ios_simulator.choose(ios_simulator.available(), str(ios.get("simulator") or ""))
+    if chosen is None:
+        p.say("No iOS simulator found. Add one in Xcode > Settings > Components.")
+    else:
+        p.say(
+            f"iOS checks run on the {chosen.label} simulator. To change it: "
+            'mobile-harness config set ios.simulator "<name>" --scope project'
+        )
+
+
 def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
     paths = ProjectPaths(root)
     existing = config.load_project(paths) if paths.config.exists() else {}
@@ -333,6 +367,9 @@ def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
             "for the report?",
             bool(device.get("crash_capture", False)),
         )
+
+    if "ios" in platforms:
+        _ios(p, root, cfg)
 
     global_cfg = config.load_global()
     allowed = global_cfg.get("privacy", {}).get("allowed_providers", list(PROVIDERS))

@@ -97,6 +97,10 @@ android = "mvvm-udf"      # a profile id, or "existing" for the project's own pa
 [locales]
 supported = ["en", "ar"]  # new strings must exist in each
 
+[ios]                     # see platforms/ios.md
+scheme = ""               # the scheme checks build and test; "" = the app's scheme
+simulator = ""            # a simulator name or UDID; "" = an iPhone on the newest iOS
+
 [checks]                  # remove a value to skip that check
 definition_of_done = ["compile", "lint", "impacted_tests", "style", "screenshots", "detectors"]
 

@@ -80,7 +80,7 @@ flowchart LR
 | Platform | Detect | Gates | Status |
 |---|---|---|---|
 | Android | ✅ | ✅ Gradle compile, lint, code style and impacted unit tests, screenshot tests, Android detectors, opt-in smoke launch and crash capture | **v0.1** |
-| iOS | ✅ | MobileBuildMCP, SwiftLint, target tests | v0.2 |
+| iOS | ✅ | ✅ xcodebuild build and impacted test targets on a simulator, SwiftLint, iOS detectors (needs a Mac) | **v0.2** |
 | Kotlin Multiplatform | ✅ | Android + iOS targets | v0.2 |
 | Flutter | ✅ | `flutter analyze`, related tests, goldens | v0.3 |
 | React Native / Expo | ✅ | `tsc`, ESLint, `jest --findRelatedTests` | v0.3 |
@@ -156,6 +156,7 @@ tester = "user"            # user | agent | both | checks_only
 - [Coexistence](docs/coexistence.md): working next to other agent setups, such as the older
   android-agent-harness kit.
 - [Android](docs/platforms/android.md): detection, impacted-module checks, code style, screenshot tests, smoke launch, crash capture, Android detectors and doctor.
+- [iOS](docs/platforms/ios.md): the Xcode project, impacted test targets, SwiftLint, the project file rules, iOS detectors and doctor.
 
 ## Roadmap
 

@@ -12,6 +12,7 @@ from .core import snapshot
 from .paths import ProjectPaths, find_project_root
 from .platforms.android import doctor as android_doctor
 from .platforms.detect import detect
+from .platforms.ios import doctor as ios_doctor
 from .providers import REGISTRY
 from .providers.fallback import Health
 from .rules import generator
@@ -171,6 +172,9 @@ def project_checks(start: Path | None = None) -> list[Line]:
         for check in android_doctor.run(root):
             lines.append(Line(check.ok, check.name, check.detail, check.fix))
     cfg = config.effective(config.load_global(), config.load_project(paths))
+    if "ios" in detection.platforms:
+        for check in ios_doctor.run(root, cfg):
+            lines.append(Line(check.ok, check.name, check.detail, check.fix))
     problems = config.validate(cfg)
     lines.append(Line(not problems, "config", "valid" if not problems else "; ".join(problems)))
     for note in config.warnings(cfg):

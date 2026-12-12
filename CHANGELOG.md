@@ -59,6 +59,22 @@ and the project uses [Semantic Versioning](https://semver.org/).
   for a crash, with zero tokens. A crash goes back to the Implementer with its stack trace.
 - Android crash capture (opt-in): the app's crashes while you test a finished change are
   read from the device and shown in the report.
+- iOS: the Xcode project is read without Xcode (targets and their files, classic groups
+  and synchronized folders, target dependencies, shared schemes, test plans, local Swift
+  packages, XcodeGen and Tuist). On a Mac, the checks build the scheme on a simulator and
+  run only the test targets a change can affect, with problems from the result bundle;
+  SwiftLint runs on the changed files. Off a Mac they are skipped and the report says so.
+- iOS detectors: a broken project file, a new source file no target builds, missing
+  translations in String Catalogs and `.strings` files, minimum iOS version changes.
+- Snapshot tests switched to record mode are flagged on every platform.
+- Doctor checks Xcode, the simulator, the scheme, SwiftLint and the project generator, and
+  suggests synchronized folders. Setup asks which scheme the checks use.
+
+### Changed
+- SwiftUI's `Text("...")` is no longer reported as hardcoded text: it is localized by
+  itself. UIKit text set in code is reported instead, and left or right anchors and
+  alignment count as RTL problems.
+- Text patterns now apply only to their own language's files.
 
 ### Fixed
 - The agy guard is installed where Antigravity reads global hooks
