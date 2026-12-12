@@ -1,0 +1,226 @@
+"""The MCP servers mobile-harness can add to a project: official sources, pinned versions,
+telemetry off. Each one is added to every agent CLI the project allows, the same way.
+
+The server names are the ones the publishers' own docs use, so a server you already
+added by hand is found and left alone instead of being added twice.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+
+@dataclass(frozen=True)
+class Server:
+    name: str  # its key in each CLI's config, as the publisher's docs name it
+    title: str
+    about: str
+    publisher: str
+    source: str  # where to read about it
+    platforms: tuple[str, ...]
+    tier: str  # core (offered by setup) or optional
+    command: str = ""  # a local server...
+    args: tuple[str, ...] = ()
+    env: tuple[tuple[str, str], ...] = ()
+    url: str = ""  # ...or a remote one
+    needs: tuple[str, ...] = ()  # mac, node, xcode
+    notes: str = ""
+    aliases: tuple[str, ...] = ()  # other names people give it
+    codex: tuple[tuple[str, Any], ...] = ()  # extra Codex settings (timeouts)
+    # The guard's knowledge of its tools. Tools in none of these sets follow the general
+    # rules for MCP tools (see guard/mcp_rules.py).
+    read_only: bool = False  # every tool only reads (documentation)
+    read_tools: frozenset[str] = frozenset()  # safe for the read-only roles
+    agent_tools: frozenset[str] = frozenset()  # team agents may use them without asking
+    device_tools: frozenset[str] = frozenset()  # use a device, simulator or running app
+    ask_tools: dict[str, str] = field(default_factory=dict)  # tool -> why it asks
+
+    def entry(self, cli: str) -> dict[str, Any]:
+        """Its definition in one CLI's config (claude, codex or agy)."""
+        if self.url:
+            if cli == "claude":
+                return {"type": "http", "url": self.url}
+            return {"url": self.url} if cli == "codex" else {"serverUrl": self.url}
+        entry: dict[str, Any] = {"command": self.command, "args": list(self.args)}
+        if self.env:
+            entry["env"] = dict(self.env)
+        if cli == "codex":
+            entry.update(dict(self.codex))
+        return entry
+
+    @property
+    def label(self) -> str:
+        return f"{self.name} ({self.publisher})"
+
+    def names(self) -> tuple[str, ...]:
+        return (self.name, *self.aliases)
+
+
+_MOBILEBUILD_READ = frozenset(
+    {
+        "discover_projs",
+        "doctor",
+        "get_app_bundle_id",
+        "get_coverage_report",
+        "get_device_app_path",
+        "get_file_coverage",
+        "get_mac_app_path",
+        "get_mac_bundle_id",
+        "get_sim_app_path",
+        "list_devices",
+        "list_schemes",
+        "list_sims",
+        "session_show_defaults",
+        "show_build_settings",
+        "swift_package_list",
+        "xcode_ide_list_tools",
+        "xcode_tools_bridge_status",
+    }
+)
+
+SERVERS: tuple[Server, ...] = (
+    Server(
+        "MobileBuildMCP",
+        "MobileBuildMCP",
+        "builds and tests iOS apps with clear errors; with your OK it also runs them on a "
+        "simulator, taps through the UI and takes screenshots",
+        "Sentry, MIT",
+        "https://github.com/getsentry/MobileBuildMCP",
+        ("ios",),
+        "core",
+        command="npx",
+        args=("-y", "mobilebuildmcp@2.7.1", "mcp"),
+        env=(("MOBILEBUILDMCP_SENTRY_DISABLED", "true"),),
+        needs=("mac", "node"),
+        notes="Formerly XcodeBuildMCP. Its error reports to Sentry are off. Using a simulator "
+        "or a device (install, launch, tap, screenshots) asks you first.",
+        aliases=("XcodeBuildMCP", "mobile-build-mcp", "xcode-build-mcp"),
+        codex=(("startup_timeout_sec", 60), ("tool_timeout_sec", 600)),
+        read_tools=_MOBILEBUILD_READ,
+        agent_tools=_MOBILEBUILD_READ
+        | {
+            "build_sim",
+            "build_macos",
+            "build_device",
+            "clean",
+            "test_sim",
+            "test_macos",
+            "swift_package_build",
+            "swift_package_test",
+            "session_clear_defaults",
+            "session_set_defaults",
+            "session_use_defaults_profile",
+            "swift_package_clean",
+            "swift_package_run",
+            "swift_package_stop",
+            "sync_xcode_defaults",
+            "xcode_tools_bridge_disconnect",
+            "xcode_tools_bridge_sync",
+        },
+        device_tools=frozenset(
+            {
+                "batch",
+                "boot_sim",
+                "build_run_device",
+                "build_run_macos",
+                "build_run_sim",
+                "button",
+                "debug_attach_sim",
+                "debug_breakpoint_add",
+                "debug_breakpoint_remove",
+                "debug_continue",
+                "debug_detach",
+                "debug_lldb_command",
+                "debug_stack",
+                "debug_variables",
+                "drag",
+                "erase_sims",
+                "gesture",
+                "install_app_device",
+                "install_app_sim",
+                "key_press",
+                "key_sequence",
+                "launch_app_device",
+                "launch_app_sim",
+                "launch_mac_app",
+                "long_press",
+                "open_sim",
+                "record_sim_video",
+                "reset_sim_location",
+                "screenshot",
+                "set_sim_appearance",
+                "set_sim_location",
+                "sim_statusbar",
+                "snapshot_ui",
+                "stop_app_device",
+                "stop_app_sim",
+                "stop_mac_app",
+                "swipe",
+                "tap",
+                "test_device",
+                "toggle_connect_hardware_keyboard",
+                "toggle_software_keyboard",
+                "touch",
+                "type_text",
+                "wait_for_ui",
+            }
+        ),
+        ask_tools={
+            "scaffold_ios_project": "It creates a new Xcode project.",
+            "scaffold_macos_project": "It creates a new Xcode project.",
+            "manage_workflows": "It changes which tools the server offers.",
+            "xcode_ide_call_tool": "It runs one of Xcode's own tools through the bridge.",
+        },
+    ),
+    Server(
+        "xcode",
+        "Xcode MCP",
+        "Xcode's own tools from the open Xcode: build, tests, issues, previews and documentation",
+        "Apple",
+        "https://developer.apple.com/documentation/xcode/giving-external-agents-access-to-xcode",
+        ("ios",),
+        "optional",
+        command="xcrun",
+        args=("mcpbridge",),
+        needs=("mac", "xcode"),
+        notes="Needs Xcode 26.3 or newer, open with this project, and Xcode > Settings > "
+        "Intelligence > Allow External Agents to Use Xcode Tools. Xcode shows when an agent "
+        "connects.",
+        codex=(("tool_timeout_sec", 600),),
+        device_tools=frozenset({"RunProject", "DeviceInteractionInstallAndRun"}),
+        ask_tools={
+            "XcodeNewProject": "It creates a new Xcode project.",
+            "XcodeNewTarget": "It adds a target to the Xcode project.",
+            "AddEntitlement": "It changes the app's entitlements (its capabilities).",
+        },
+    ),
+    Server(
+        "kotlinlang",
+        "Kotlin documentation",
+        "searches and reads the official Kotlin documentation",
+        "JetBrains",
+        "https://github.com/Kotlin/kotlin-agent-skills#kotlin-documentation-mcp-server",
+        ("android", "kmp"),
+        "optional",
+        url="https://mcp.kotlinlang.org/mcp",
+        notes="A remote server: the agents' searches go to JetBrains.",
+        aliases=("kotlin-docs",),
+        read_only=True,
+    ),
+)
+
+BY_NAME = {server.name: server for server in SERVERS}
+
+
+def find(name: str) -> Server | None:
+    """The catalog server with this name or alias (any letter case)."""
+    wanted = name.lower()
+    for server in SERVERS:
+        if wanted in (n.lower() for n in server.names()):
+            return server
+    return None
+
+
+def for_platforms(platforms: list[str]) -> list[Server]:
+    return [s for s in SERVERS if set(s.platforms) & set(platforms)]

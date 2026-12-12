@@ -1,0 +1,327 @@
+"""What an MCP tool does, from its name: reads, changes files, uses a device, or needs a yes.
+
+The CLIs name MCP tools differently. Claude Code and Codex send `mcp__<server>__<tool>`.
+Antigravity sends `mcp_<server>_<tool>` for eager tools, and `call_mcp_tool` with the
+server and tool in its arguments for the rest; the hook turns that into the first form.
+
+For the servers in our catalog the guard knows each tool (mcp/catalog.py). For any other
+server it reads the words of the tool's name, and when in doubt it does not count a tool
+as read-only.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from ..mcp.catalog import SERVERS, Server, find
+
+READ_WORDS = frozenset(
+    {
+        "analyse",
+        "analyze",
+        "check",
+        "count",
+        "coverage",
+        "definition",
+        "describe",
+        "diagnostics",
+        "discover",
+        "doctor",
+        "docs",
+        "documentation",
+        "explain",
+        "fetch",
+        "find",
+        "get",
+        "glob",
+        "grep",
+        "help",
+        "hover",
+        "info",
+        "inspect",
+        "issues",
+        "list",
+        "lookup",
+        "ls",
+        "outline",
+        "query",
+        "read",
+        "references",
+        "search",
+        "show",
+        "status",
+        "symbols",
+        "validate",
+        "view",
+    }
+)
+# Words that mean the tool changes something, wherever they are in the name.
+CHANGE_WORDS = frozenset(
+    {
+        "add",
+        "append",
+        "apply",
+        "build",
+        "clean",
+        "clear",
+        "close",
+        "commit",
+        "create",
+        "delete",
+        "deploy",
+        "disable",
+        "edit",
+        "enable",
+        "erase",
+        "exec",
+        "execute",
+        "generate",
+        "import",
+        "insert",
+        "install",
+        "kill",
+        "launch",
+        "make",
+        "merge",
+        "mkdir",
+        "move",
+        "mv",
+        "new",
+        "open",
+        "patch",
+        "post",
+        "publish",
+        "push",
+        "remove",
+        "rename",
+        "replace",
+        "reset",
+        "rm",
+        "run",
+        "save",
+        "scaffold",
+        "send",
+        "set",
+        "start",
+        "stop",
+        "submit",
+        "sync",
+        "test",
+        "toggle",
+        "uninstall",
+        "update",
+        "upload",
+        "write",
+    }
+)
+# A tool whose name has one of these and a path argument writes that file.
+FILE_WRITE_WORDS = frozenset(
+    {
+        "add",
+        "append",
+        "create",
+        "delete",
+        "edit",
+        "insert",
+        "make",
+        "mkdir",
+        "move",
+        "mv",
+        "new",
+        "patch",
+        "remove",
+        "rename",
+        "replace",
+        "rm",
+        "save",
+        "update",
+        "write",
+    }
+)
+# Using a device, a simulator or a running app.
+DEVICE_WORDS = frozenset(
+    {
+        "boot",
+        "breakpoint",
+        "click",
+        "drag",
+        "erase",
+        "gesture",
+        "keyboard",
+        "launch",
+        "lldb",
+        "orientation",
+        "screenshot",
+        "statusbar",
+        "swipe",
+        "tap",
+        "terminate",
+        "touch",
+    }
+)
+DEVICE_VERBS = frozenset(
+    {
+        "attach",
+        "debug",
+        "input",
+        "install",
+        "kill",
+        "open",
+        "press",
+        "record",
+        "reset",
+        "rotate",
+        "run",
+        "set",
+        "shake",
+        "snapshot",
+        "start",
+        "stop",
+        "toggle",
+        "type",
+        "uninstall",
+        "wait",
+    }
+)
+DEVICE_TARGETS = frozenset(
+    {
+        "app",
+        "apps",
+        "device",
+        "devices",
+        "emulator",
+        "emulators",
+        "flow",
+        "flows",
+        "screen",
+        "sim",
+        "sims",
+        "simulator",
+        "simulators",
+        "ui",
+    }
+)
+OUTSIDE_WORDS = frozenset(
+    {"deploy", "distribute", "promote", "publish", "release", "rollout", "submit", "upload"}
+)
+# For servers outside the catalog: words that change records somewhere else (a ticket,
+# a message, a server). Every ticket write needs your OK.
+EXTERNAL_WORDS = OUTSIDE_WORDS | {
+    "archive",
+    "assign",
+    "close",
+    "comment",
+    "create",
+    "delete",
+    "merge",
+    "post",
+    "push",
+    "remove",
+    "send",
+    "transition",
+    "update",
+}
+VERBS = READ_WORDS | CHANGE_WORDS | DEVICE_WORDS | DEVICE_VERBS
+
+
+@dataclass(frozen=True)
+class McpTool:
+    name: str  # as the CLI sent it
+    server: str  # "" when the name does not say
+    tool: str
+    known: Server | None  # the catalog server, when it is one of ours
+    words: tuple[str, ...]
+
+    @property
+    def explicit(self) -> bool:
+        """The catalog lists this tool, so its lists are the whole truth for it."""
+        known = self.known
+        if known is None:
+            return False
+        lists = (known.read_tools, known.agent_tools, known.device_tools, known.ask_tools)
+        return any(self.tool in group for group in lists)
+
+    @property
+    def read(self) -> bool:
+        """Safe for the read-only roles: it only reads."""
+        if self.known is not None:
+            if self.known.read_only or self.tool in self.known.read_tools:
+                return True
+            if self.explicit:
+                return False
+        verb = next((w for w in self.words if w in VERBS), "")
+        return verb in READ_WORDS and not self.device
+
+    @property
+    def device(self) -> bool:
+        """It uses a device, a simulator or the running app."""
+        if self.known is not None and (self.explicit or self.known.read_only):
+            return self.tool in self.known.device_tools
+        words = set(self.words)
+        if words & DEVICE_WORDS:
+            return True
+        if {"build", "run"} <= words or {"run", "project"} <= words:
+            return True
+        return bool(words & DEVICE_VERBS and words & DEVICE_TARGETS)
+
+    @property
+    def ask_reason(self) -> str:
+        """Why it needs your OK even away from a device, or ""."""
+        known = self.known
+        if known is not None and self.tool in known.ask_tools:
+            return known.ask_tools[self.tool]
+        if known is not None and (self.explicit or known.read_only):
+            return ""
+        words = set(self.words)
+        if words & OUTSIDE_WORDS:
+            return "It changes something outside your machine."
+        if words & {"install", "uninstall"} and not self.device:
+            return "It installs or removes software."
+        if known is None and not self.read and words & EXTERNAL_WORDS:
+            return "It can change things outside this project: a ticket, a message, a server."
+        return ""
+
+    @property
+    def writes_files(self) -> bool:
+        """With a path argument, the path is checked like a file edit."""
+        return not self.read and bool(set(self.words) & FILE_WRITE_WORDS)
+
+
+def words(name: str) -> tuple[str, ...]:
+    """`DeviceInteractionInstallAndRun` -> device, interaction, install, and, run."""
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", name)
+    return tuple(w for w in re.split(r"[^a-z0-9]+", spaced.lower()) if w)
+
+
+def parse(name: str) -> McpTool:
+    """Split an MCP tool name into its server and tool."""
+    server, tool = "", name
+    if name.startswith("mcp__"):
+        server, _, tool = name[len("mcp__") :].partition("__")
+        if not tool:
+            server, tool = "", server
+    elif name.startswith("mcp_"):
+        rest = name[len("mcp_") :]
+        for known in SERVERS:
+            for alias in known.names():
+                if rest.lower().startswith(alias.lower() + "_"):
+                    server, tool = rest[: len(alias)], rest[len(alias) + 1 :]
+                    break
+            if server:
+                break
+        else:
+            tool = rest
+    return McpTool(name, server, tool, find(server) if server else None, words(tool))
+
+
+def agent_tools(server: Server, write: bool, name: str = "") -> list[str]:
+    """The tools a team agent may use without asking, for Claude's --allowedTools.
+
+    `name` is the server's name in the project's config, when it differs from ours.
+    """
+    name = name or server.name
+    if server.read_only:
+        return [f"mcp__{name}"]
+    tools = server.agent_tools if write else server.read_tools
+    return [f"mcp__{name}__{tool}" for tool in sorted(tools)]

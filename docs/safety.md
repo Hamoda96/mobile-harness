@@ -98,11 +98,21 @@ from its catalog, each pinned to a reviewed commit and hash; anything else is re
 Hidden characters or instructions to deceive you block a skill, and agents can neither
 install nor edit skills. See [skills.md](skills.md).
 
+## MCP tools are checked too
+
+The guard checks every MCP tool call, in all three CLIs. Tools that use a device or a
+simulator ask you first, the Planner and QA may only use tools that read, and tools that
+create, change, delete or send things elsewhere (a ticket, a message, a deploy) ask you.
+A tool that writes a file gets the same checks as an agent's own edits. Agents cannot
+change the CLIs' MCP configs. See [mcp.md](mcp.md).
+
 ## Privacy
 
 - mobile-harness has no telemetry and makes no network calls of its own. The only
   downloads are the skills you approve (the skills installer from npm, the skills from
-  GitHub), with the installer's telemetry turned off.
+  GitHub), with the installer's telemetry turned off, and the MCP servers you add, which
+  your agent CLIs start (MobileBuildMCP from npm, with its error reports off). The
+  `kotlinlang` server is remote: the agents' searches go to JetBrains.
 - Each project can limit which vendors may see its code (`privacy.allowed_providers`).
 - Next to another agent harness, the guard and the other harness's hooks both run. See
   [coexistence.md](coexistence.md).

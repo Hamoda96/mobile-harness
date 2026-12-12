@@ -49,6 +49,7 @@ review, or the Arabic layout breaks.
 | 🎛️ **Models you control** | Defaults per role and task size, and an allowed list. The Lead may switch a model for one task only from your list, and says why. |
 | 🏛️ **Architecture-aware** | Detects how your app is built (MVVM or MVI, TCA, Bloc, Riverpod, Redux…), asks once which architecture new code follows, and gives every agent the same rules from official guidance. Legacy code keeps its existing style. |
 | 🧰 **Official skills, checked** | Setup offers the agent skills that fit your project, from Google, JetBrains and other trusted authors, pinned to a reviewed commit and hash, with telemetry off. Skills never outrank the team rules. |
+| 🔌 **One MCP setup for every CLI** | Setup offers the official MCP servers for your platforms (MobileBuildMCP for iOS, Xcode's own server, the Kotlin docs) and writes them for Claude Code, Codex and Antigravity at once, pinned, telemetry off. Device and simulator tools still ask you first. |
 | 📏 **Rules that stick** | When you correct the team, the lead proposes one short project rule. Once you agree, every agent follows it in every task. |
 
 ## How a task flows
@@ -120,6 +121,7 @@ mobile-harness assumes an agent can be wrong, can be tricked, and can cut corner
 - **Read-only roles are enforced by the CLI itself**: the Planner and QA run in read-only modes.
 - **Untrusted code stays untrusted**: other people's pull requests are reviewed from the diff only.
 - **Skills are untrusted code too**: only reviewed, pinned skills are installed, their files are hash-checked, and agents cannot install or change skills.
+- **MCP tools are checked too**: device and simulator tools ask first, read-only roles can only read, and tools that change things elsewhere (tickets, messages) need your OK.
 - **Zero telemetry**: mobile-harness sends nothing anywhere.
 
 Read more in [docs/safety.md](docs/safety.md) and [SECURITY.md](SECURITY.md).
@@ -161,6 +163,7 @@ tester = "user"            # user | agent | both | checks_only
 - [Android](docs/platforms/android.md): detection, impacted-module checks, code style, screenshot tests, smoke launch, crash capture, Android detectors and doctor.
 - [iOS](docs/platforms/ios.md): the Xcode project, impacted test targets, SwiftLint, the project file rules, smoke launch, crash capture, iOS detectors and doctor.
 - [Agent skills](docs/skills.md): the catalog, how skills are pinned, installed and checked, and what each role is told.
+- [MCP servers](docs/mcp.md): the catalog, how one definition is written for each CLI, how your files are kept safe, and what the guard does with MCP tools.
 - [Kotlin Multiplatform](docs/platforms/kmp.md): targets and source sets, the checks per target, what needs a Mac, the Xcode app, `expect` and `actual`, and doctor.
 
 ## Roadmap

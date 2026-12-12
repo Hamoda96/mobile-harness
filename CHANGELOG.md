@@ -92,6 +92,16 @@ and the project uses [Semantic Versioning](https://semver.org/).
   hidden text, and kept out of git on your computer.
 - Each role's prompt names the installed skills that help it; AGENTS.md says skills never
   outrank the team rules.
+- MCP servers: a catalog of official servers (MobileBuildMCP for iOS, pinned to 2.7.1 with
+  its Sentry reports off; Xcode's own `xcrun mcpbridge`; the Kotlin documentation server).
+  Setup offers the core ones; `mobile-harness mcp` lists, adds, removes and checks them.
+  One definition is written for every allowed CLI (`.mcp.json`, a marked block in
+  `.codex/config.toml`, `.agents/mcp_config.json`), shown as a diff first, with a backup,
+  your own servers untouched, and your files given back as they were on removal.
+- Doctor reports MCP servers that another tool removed, Codex projects that are not
+  trusted yet, and core servers that are not added.
+- Team agents on Claude Code may use the safe tools of catalog servers without a prompt:
+  reading tools for every role, build and test tools for the Implementer.
 
 ### Changed
 - SwiftUI's `Text("...")` is no longer reported as hardcoded text: it is localized by
@@ -106,8 +116,15 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - The guard blocks agent edits to installed skills and `skills-lock.json`, and asks before
   `mobile-harness skills add|update|remove`, `android skills`, and changes to a CLI's
   plugins or MCP servers.
+- The guard knows each MCP tool: device and simulator tools ask first, the Planner and QA
+  may only use tools that read, tools that change things elsewhere (tickets, messages,
+  deploys, installs) ask first, and tools that write files follow the file rules. It asks
+  before `mobile-harness mcp add|remove`. `uninstall` takes out the servers it added.
 
 ### Fixed
+- The guard now sees Antigravity's MCP calls, which go through one tool
+  (`call_mcp_tool`) with the server and tool in its arguments. Before, they were not
+  checked as MCP tools.
 - The agy guard is installed where Antigravity reads global hooks
   (`~/.gemini/config/hooks.json`), in a hook group of its own.
 - The guard reads Antigravity's tool calls (`toolCall.name` and `toolCall.args`) and

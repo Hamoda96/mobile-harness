@@ -49,6 +49,7 @@ class ClaudeProvider(Provider):
         argv += ["--permission-mode", "acceptEdits" if call.write else "dontAsk"]
         argv += ["--permission-prompts", "none"]
         allowed = [f"Bash({command} *)" for command in call.allowed_commands]
+        allowed += list(call.allowed_tools)
         if allowed:
             argv.append("--allowedTools=" + ",".join(allowed))
         if not call.write:
