@@ -73,6 +73,41 @@ no Xcode selected, no simulator, a scheme that does not exist, packages that can
 resolved, or a macro or plugin that was never trusted in Xcode. mobile-harness never
 skips Xcode's macro and plugin validation for you.
 
+## Smoke launch (opt-in)
+
+Turn it on in setup or with `mobile-harness config set device.smoke_launch true --scope
+project`. After the iOS checks pass, mobile-harness builds the scheme's app for the
+checks' simulator (an incremental build, in its own DerivedData), starts the simulator,
+installs the app, opens it, waits `device.smoke_seconds` and looks for the app's crash
+report. A crash goes back to the Implementer with the reason and the crashed thread, like
+a failed test:
+
+```text
+[crash] The app crashed on launch on iPhone 17 (iOS 26.0): Shop/CartModel.swift:42: Fatal
+error: Unexpectedly found nil while unwrapping an Optional value at CartModel.total.getter
+(CartModel.swift:42)
+```
+
+It is skipped, with the reason, when the scheme has no app, no simulator is available,
+the build for the simulator fails (for example signing), the simulator is busy with
+another project, or the app cannot be installed or opened. It costs zero tokens: the
+harness does it, not an agent.
+
+## Crash capture (opt-in)
+
+Turn it on with `device.crash_capture`. When a change is ready for you, mobile-harness
+notes the time. When you say you tested it (`task tested --by user`), the crash reports
+of the app and its extensions since that moment are read from this Mac, where every
+simulator writes them (`~/Library/Logs/DiagnosticReports`). You see the reason and the
+first line of your own code, and choose: fix it, or close anyway.
+
+Two things to know:
+
+- Open the app from the simulator's home screen, or run it from Xcode without the
+  debugger. With the debugger attached, a crash stops in Xcode and no crash report is
+  written.
+- Crashes on an iPhone are not read yet. Xcode shows them in the Devices window.
+
 ## iOS detectors
 
 Besides the general detectors (tests, secrets, privacy manifest, entitlements, Info.plist
@@ -94,7 +129,8 @@ permissions, Core Data and SwiftData migrations, new dependencies):
 `mobile-harness doctor` checks that Xcode is selected and new enough, which simulator the
 checks use, that the project file opens, the configured scheme, SwiftLint when it is
 configured, XcodeGen or Tuist when the project needs them, and whether new files join
-their targets by themselves.
+their targets by themselves. When the smoke launch or crash capture is on, it says they use
+simulators.
 
 ## Settings
 
@@ -102,12 +138,19 @@ their targets by themselves.
 [ios]
 scheme = ""      # the scheme checks build and test; "" means the app's scheme
 simulator = ""   # a simulator name or UDID; "" means an iPhone on the newest iOS
+
+[device]
+smoke_launch = false   # open the app on the checks' simulator after the checks pass
+smoke_seconds = 8      # how long the app runs in the smoke launch
+crash_capture = false  # read the app's simulator crash reports while you test
 ```
 
 ## Limits in v0.2
 
 - The checks need a Mac. Elsewhere they are skipped and the report says so.
 - UI tests run only when their own files change.
+- The smoke launch and crash capture use simulators. Crashes on an iPhone are not read
+  yet.
 - A test target that is not in the scheme's test action or test plan is not run.
 - Without a shared scheme, the checks use the scheme Xcode makes for the app and run the
   test targets that depend on it. Share the scheme in Xcode to be exact.

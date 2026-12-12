@@ -69,12 +69,20 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Snapshot tests switched to record mode are flagged on every platform.
 - Doctor checks Xcode, the simulator, the scheme, SwiftLint and the project generator, and
   suggests synchronized folders. Setup asks which scheme the checks use.
+- iOS smoke launch (opt-in): after the iOS checks pass, build the app for the simulator,
+  install it, open it and look for its crash report, with zero tokens. A crash goes back to
+  the Implementer with the reason and the crashed thread.
+- iOS crash capture (opt-in): the app's simulator crash reports while you test a finished
+  change are shown in the report, with the reason and the first line of your own code.
 
 ### Changed
 - SwiftUI's `Text("...")` is no longer reported as hardcoded text: it is localized by
   itself. UIKit text set in code is reported instead, and left or right anchors and
   alignment count as RTL problems.
 - Text patterns now apply only to their own language's files.
+- Setup asks about Android Lint only in Android projects (and names SwiftLint when an iOS
+  project has a SwiftLint config). The smoke launch and crash capture questions cover the
+  iOS simulator too.
 
 ### Fixed
 - The agy guard is installed where Antigravity reads global hooks

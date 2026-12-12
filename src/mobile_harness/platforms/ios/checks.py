@@ -171,7 +171,9 @@ def state_dir(root: Path) -> Path:
     return global_state_dir() / "ios" / f"{root.name}-{key}"
 
 
-def xcodebuild_argv(plan: IosPlan, destination: str, folder: Path) -> list[str]:
+def xcodebuild_argv(
+    plan: IosPlan, destination: str, folder: Path, *, result_bundle: bool = True
+) -> list[str]:
     argv = ["xcodebuild"]
     if plan.container.endswith(".xcworkspace"):
         argv += ["-workspace", plan.container]
@@ -179,7 +181,8 @@ def xcodebuild_argv(plan: IosPlan, destination: str, folder: Path) -> list[str]:
         argv += ["-project", plan.container]
     argv += ["-scheme", plan.scheme, "-destination", destination]
     argv += ["-derivedDataPath", str(folder / "DerivedData")]
-    argv += ["-resultBundlePath", str(folder / "last.xcresult")]
+    if result_bundle:
+        argv += ["-resultBundlePath", str(folder / "last.xcresult")]
     argv += [f"-only-testing:{name}" for name in plan.tests]
     return [*argv, "test" if plan.tests else "build"]
 

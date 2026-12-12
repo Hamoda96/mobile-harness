@@ -23,8 +23,9 @@ from mobile_harness.platforms.android import checks as android_checks
 from mobile_harness.platforms.android import device as android_device
 from mobile_harness.platforms.android import gates as android_gates
 from mobile_harness.platforms.ios import checks as ios_checks
+from mobile_harness.platforms.ios import device as ios_device
 from mobile_harness.platforms.ios import project as ios_project
-from mobile_harness.platforms.results import CheckResult, Problem
+from mobile_harness.platforms.results import CheckResult, Crash, Problem, SmokeResult
 from mobile_harness.providers.base import AgentCall, AgentResult, Provider
 from mobile_harness.providers.errors import ErrorKind
 from mobile_harness.providers.schemas import validate_json
@@ -762,6 +763,7 @@ class AndroidExtrasTests(FlowTestCase):
             "Screenshots differ in :app. Look at the images in app/build/outputs/roborazzi.",
         )
         point = {"serial": "emulator-5554", "device": "Pixel 8", "since": 100.0, "app_id": "com.x"}
+        self.point = point
         self.crashes: list[android_device.Crash] = [CRASH]
         for target, name, kwargs in (
             (android_checks, "run_checks", {"side_effect": passed}),
@@ -795,7 +797,9 @@ class AndroidExtrasTests(FlowTestCase):
         self.assertEqual(checks["notes"], [OLD_STYLE])
         tasks = self.verify_screenshots.call_args.args[1]
         self.assertEqual(tasks, {":app:verifyRoborazziDebug": "app/build/outputs/roborazzi"})
-        self.assertEqual(h.load_json(task, "crash-capture.json")["device"], "Pixel 8")
+        self.assertEqual(
+            h.load_json(task, "crash-capture.json"), [{"platform": "android", **self.point}]
+        )
 
         pack = flow.review_report(h).message
         self.assertIn("- Screenshots differ in :app.", pack)
@@ -809,6 +813,8 @@ class AndroidExtrasTests(FlowTestCase):
             f"The app crashed 1 time(s) while you tested: {CRASH.short()}", tested.message
         )
         self.assertTrue((h.folder(task) / "crashes.json").exists())
+        h.save_json(task, "crash-capture.json", self.point)  # saved by an older version
+        self.assertEqual(h.captured_crashes(task), [CRASH])
 
     def test_no_crash_while_the_user_tested(self) -> None:
         self.crashes = []
@@ -829,7 +835,7 @@ class AndroidExtrasTests(FlowTestCase):
 class IosFlowTests(FlowTestCase):
     """The iOS checks and detectors inside a task, with xcodebuild faked."""
 
-    project_cfg = {"project": {"platforms": ["ios"]}}
+    project_cfg: dict[str, Any] = {"project": {"platforms": ["ios"]}}
 
     def setUp(self) -> None:
         super().setUp()
@@ -880,3 +886,93 @@ class IosFlowTests(FlowTestCase):
         fix = self.team.prompts["implementer"][1]
         self.assertIn("No target builds this new file", fix)
         self.assertIn("could_not", fix)
+
+
+IOS_CRASH = Crash(
+    "Shop",
+    "Fatal error: Unexpectedly found nil while unwrapping an Optional value",
+    "CartModel.total.getter (CartModel.swift:42)",
+    ["Process: Shop", "Exception: EXC_BREAKPOINT (SIGTRAP)"],
+)
+
+
+class IosDeviceFlowTests(FlowTestCase):
+    """The iOS smoke launch and crash capture inside a task, with the simulator faked."""
+
+    project_cfg: dict[str, Any] = {
+        "project": {"platforms": ["ios"]},
+        "device": {"smoke_launch": True, "crash_capture": True},
+    }
+
+    def setUp(self) -> None:
+        super().setUp()
+        from .ios_fixtures import classic_shop
+
+        classic_shop(self.root)
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "shop")
+
+        def passed(root: Path, changed: list[str], cfg: dict, **_: Any) -> CheckResult:
+            plan = ios_checks.plan_checks(ios_project.load(root), changed)  # type: ignore[arg-type]
+            return CheckResult("PASS", plan, [], 0.1, unit="steps")
+
+        smoke = [
+            SmokeResult(
+                "FAIL",
+                f"The app crashed on launch on iPhone 17 (iOS 26.0): {IOS_CRASH.short()}",
+                IOS_CRASH,
+            ),
+            SmokeResult("PASS", "The app opened on iPhone 17 (iOS 26.0) and ran 8 s."),
+        ]
+        self.point = {"device": "iOS simulators on this Mac", "since": 100.0, "app_id": "com.x"}
+        for target, name, kwargs in (
+            (ios_checks, "check", {"side_effect": passed}),
+            (ios_device, "smoke_launch", {"side_effect": smoke}),
+            (ios_device, "capture_point", {"return_value": self.point}),
+            (ios_device, "captured_crashes", {"return_value": [IOS_CRASH]}),
+        ):
+            patcher = mock.patch.object(target, name, **kwargs)
+            setattr(self, name, patcher.start())
+            self.addCleanup(patcher.stop)
+
+    def test_a_crash_on_launch_goes_back_and_crashes_are_captured(self) -> None:
+        self.start()
+        cart = "Shop/Cart/CartView.swift"
+        self.team.implementer.append(edit((cart, "struct CartView { let x = total! }\n")))
+        self.team.implementer.append(edit((cart, "struct CartView { let x = total ?? 0 }\n")))
+        result = flow.run_pipeline(self.harness())
+        self.assertTrue(result.ok, result.message)
+        fix = self.team.prompts["implementer"][1]
+        self.assertIn("[crash] The app crashed on launch on iPhone 17 (iOS 26.0)", fix)
+        self.assertIn("Exception: EXC_BREAKPOINT (SIGTRAP)", fix)
+        plan = self.smoke_launch.call_args.args[1]
+        self.assertEqual(plan.scheme, "Shop", "the smoke launch builds the checks' scheme")
+        h = self.harness()
+        task = h.store.require_active()
+        checks = task.latest_receipt("checks")
+        assert checks is not None
+        self.assertEqual(checks["smoke"]["status"], "PASS")
+        self.assertEqual(
+            h.load_json(task, "crash-capture.json"), [{"platform": "ios", **self.point}]
+        )
+        pack = flow.review_report(h).message
+        self.assertIn("Crashes on the device since the change was ready: 1", pack)
+        self.assertIn(f"- {IOS_CRASH.short()}", pack)
+        tested = flow.tested(h, "user")
+        self.assertIn(f"while you tested: {IOS_CRASH.short()}", tested.message)
+
+    def test_both_platforms_share_one_smoke_entry(self) -> None:
+        details: dict[str, Any] = {}
+        problems: list[str] = []
+        flow._add_smoke(details, problems, SmokeResult("PASS", "Opened on Pixel 8."))
+        flow._add_smoke(details, problems, SmokeResult("FAIL", "Crashed on iPhone 17.", IOS_CRASH))
+        self.assertEqual(
+            details["smoke"],
+            {"status": "FAIL", "message": "Opened on Pixel 8.\nCrashed on iPhone 17."},
+        )
+        self.assertEqual(len(problems), 1)
+        self.assertTrue(problems[0].startswith("[crash] Crashed on iPhone 17.\nProcess: Shop"))
+        skipped: dict[str, Any] = {}
+        flow._add_smoke(skipped, [], SmokeResult("SKIPPED", "No device."))
+        flow._add_smoke(skipped, [], SmokeResult("PASS", "Opened."))
+        self.assertEqual(skipped["smoke"]["status"], "PASS")

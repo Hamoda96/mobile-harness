@@ -60,10 +60,12 @@ build_timeout_min = 20  # one build check
 
 [device]
 tester = "user"         # user | agent | both | checks_only
-smoke_launch = false    # Android: install, open the app and look for a crash after the checks
+smoke_launch = false    # install, open the app and look for a crash after the checks
+                        # (Android: your device or emulator; iOS: the checks' simulator)
 smoke_seconds = 8       # how long the app runs in the smoke launch
-crash_capture = false   # Android: read the app's crashes from the device while you test
-serial = ""             # which device, when more than one is connected (see `adb devices`)
+crash_capture = false   # read the app's crashes while you test (Android: the device;
+                        # iOS: crash reports of the simulators on this Mac)
+serial = ""             # Android: which device, when more than one is connected
 
 [git]
 allow_commit = false    # may a finished task be committed when you ask?

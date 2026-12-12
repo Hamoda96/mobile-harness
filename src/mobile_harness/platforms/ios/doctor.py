@@ -73,6 +73,20 @@ def run(root: Path, cfg: dict[str, Any] | None = None) -> list[Check]:
         )
     else:
         checks.append(Check("simulator", True, f"checks use {chosen.label}"))
+        device_cfg = cfg.get("device", {})
+        wanted = [
+            name
+            for name, key in (("smoke launch", "smoke_launch"), ("crash capture", "crash_capture"))
+            if device_cfg.get(key)
+        ]
+        if wanted:
+            checks.append(
+                Check(
+                    "device (iOS)",
+                    True,
+                    f"{' and '.join(wanted)} on simulators (an iPhone's crashes are not read yet)",
+                )
+            )
     project = load(root)
     if project is None:
         return checks

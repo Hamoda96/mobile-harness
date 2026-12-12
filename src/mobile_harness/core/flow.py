@@ -31,8 +31,9 @@ from ..platforms.android import gates as android_gates
 from ..platforms.android import project as android_project
 from ..platforms.detect import detect
 from ..platforms.ios import checks as ios_checks
+from ..platforms.ios import device as ios_device
 from ..platforms.ios import project as ios_project
-from ..platforms.results import CheckResult
+from ..platforms.results import CheckResult, Crash, SmokeResult
 from ..providers import REGISTRY
 from ..providers import models as provider_models
 from ..providers.base import AgentCall, Provider
@@ -155,21 +156,36 @@ class Harness:
             self.start_crash_capture(task)
 
     def start_crash_capture(self, task: Task) -> None:
-        """Opt-in: remember the device's clock, so crashes while the user tests are found."""
-        if not self.cfg.get("device", {}).get("crash_capture") or "android" not in self.platforms():
+        """Opt-in: remember when the change was ready, so crashes while the user tests are
+        found (Android: the device's clock; iOS: the simulators' crash reports on this Mac)."""
+        if not self.cfg.get("device", {}).get("crash_capture"):
             return
-        project = android_project.load(self.root)
-        point = android_device.capture_point(self.root, project, self.cfg) if project else None
-        if point is not None:
-            self.save_json(task, "crash-capture.json", point)
-            self.log.event("crash_capture", task=task.id, device=point["device"])
+        platforms = self.platforms()
+        points: list[dict[str, Any]] = []
+        if "android" in platforms and (project := android_project.load(self.root)) is not None:
+            point = android_device.capture_point(self.root, project, self.cfg)
+            if point is not None:
+                points.append({"platform": "android", **point})
+        if "ios" in platforms and (point := ios_device.capture_point(self.root, self.cfg)):
+            points.append({"platform": "ios", **point})
+        if points:
+            self.save_json(task, "crash-capture.json", points)
+            devices = ", ".join(str(p["device"]) for p in points)
+            self.log.event("crash_capture", task=task.id, device=devices)
 
-    def captured_crashes(self, task: Task) -> list[android_device.Crash] | None:
+    def captured_crashes(self, task: Task) -> list[Crash] | None:
         """Crashes of the app since the change was ready. None when capture is off."""
-        point = self.load_json(task, "crash-capture.json")
-        if not point:
+        saved = self.load_json(task, "crash-capture.json")
+        if not saved:
             return None
-        return android_device.captured_crashes(self.root, point)
+        points = saved if isinstance(saved, list) else [{"platform": "android", **saved}]
+        crashes: list[Crash] = []
+        for point in points:
+            if point.get("platform") == "ios":
+                crashes += ios_device.captured_crashes(point)
+            else:
+                crashes += android_device.captured_crashes(self.root, point)
+        return crashes
 
     def block(self, task: Task, reason: str) -> StepResult:
         """Stop and hand the task to the user. Moves to BLOCKED when that move is legal."""
@@ -580,16 +596,40 @@ def _android_extras(h: Harness, changed: list[str]) -> tuple[dict[str, Any], lis
             }
     if h.cfg.get("device", {}).get("smoke_launch"):
         smoke = android_device.smoke_launch(h.root, project, h.cfg, timeout_s=timeout)
-        details["smoke"] = {"status": smoke.status, "message": smoke.message}
-        if smoke.status == "FAIL" and smoke.crash is not None:
-            stack = "\n".join(smoke.crash.lines[:25])
-            problems.append(f"[crash] {smoke.message}\n{stack}")
+        _add_smoke(details, problems, smoke)
     return details, problems
+
+
+def _add_smoke(details: dict[str, Any], problems: list[str], smoke: SmokeResult) -> None:
+    """One smoke entry in the receipt, for one platform or both."""
+    if smoke.status == "FAIL" and smoke.crash is not None:
+        stack = "\n".join(smoke.crash.lines[:25])
+        problems.append(f"[crash] {smoke.message}\n{stack}")
+    before = details.get("smoke")
+    if before is None:
+        details["smoke"] = {"status": smoke.status, "message": smoke.message}
+        return
+    statuses = (before["status"], smoke.status)
+    status = next((s for s in ("FAIL", "PASS") if s in statuses), "SKIPPED")
+    details["smoke"] = {"status": status, "message": f"{before['message']}\n{smoke.message}"}
 
 
 def _ios_checks(h: Harness, changed: list[str]) -> CheckResult | None:
     timeout = float(h.cfg.get("limits", {}).get("build_timeout_min", 20)) * 60
     return ios_checks.check(h.root, changed, h.cfg, timeout_s=timeout)
+
+
+def _ios_extras(
+    h: Harness, result: CheckResult, details: dict[str, Any], problems: list[str]
+) -> None:
+    """After the iOS checks pass: the opt-in smoke launch on the checks' simulator, when
+    the checks built the app (not for a change the build does not see)."""
+    if not h.cfg.get("device", {}).get("smoke_launch") or not result.plan.build:
+        return
+    timeout = float(h.cfg.get("limits", {}).get("build_timeout_min", 20)) * 60
+    _add_smoke(
+        details, problems, ios_device.smoke_launch(h.root, result.plan, h.cfg, timeout_s=timeout)
+    )
 
 
 def _overall(statuses: list[str]) -> str:
@@ -635,8 +675,12 @@ def check_step(h: Harness) -> StepResult:
     build_status = _overall([result.status for _, result in builds])
     extras: dict[str, Any] = {}
     extra_problems: list[str] = []
-    if gradle_status == "PASS" and build_status == "PASS" and not critical:
-        extras, extra_problems = _android_extras(h, changed)
+    if build_status == "PASS" and not critical:
+        if gradle_status == "PASS":
+            extras, extra_problems = _android_extras(h, changed)
+        for name, result in builds:
+            if name == "iOS" and result.status == "PASS":
+                _ios_extras(h, result, extras, extra_problems)
     if build_status == "ENVIRONMENT":
         status = "ENVIRONMENT"
     elif build_status == "FAIL" or critical or extra_problems:
