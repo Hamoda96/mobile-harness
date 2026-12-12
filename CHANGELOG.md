@@ -29,6 +29,14 @@ and the project uses [Semantic Versioning](https://semver.org/).
   (undone by `coexist resume` and `uninstall`). Doctor explains what blocks agy and when
   to run `rules sync` after a kit update.
 - Every role is told to ignore other tools' task workflows in AGENTS.md and GEMINI.md.
+- Architecture profiles for Android, Kotlin Multiplatform, iOS, Flutter and React Native,
+  each with folders, rules for agents and its sources. Setup detects the project's pattern
+  (clean, mixed, other, new or unclear) and asks once which one new code follows. The
+  Planner, Implementer and QA get the chosen rules; `mobile-harness architecture` shows them.
+- A richer project understanding file with [confirmed], [detected] and [unsure] tags:
+  architecture notes, the library stack, design system, code generation, the database and
+  its migrations, and the project's commit, branch and pull request conventions.
+- The review pack suggests a commit message in the project's own style.
 
 ### Fixed
 - The agy guard is installed where Antigravity reads global hooks
@@ -40,3 +48,4 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - A hook call without a tool name is blocked instead of allowed.
 - The same-vendor review warning looks at the providers a project allows.
 - Doctor no longer suggests a `doctor --guard-test` option that does not exist.
+- Source scans skip `node_modules`, build folders and other dependency folders.

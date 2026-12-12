@@ -72,6 +72,7 @@ def review_pack(
     usage: Usage,
     runs: list[dict[str, Any]],
     current_tree: str,
+    commit_message: str | None = None,
 ) -> str:
     lines = [f"Review pack: task {task.id}, {task.title} ({task.type}, size {task.size})", ""]
     if plan_data and plan_data.get("you_asked"):
@@ -123,6 +124,8 @@ def review_pack(
             "Device test: not yet. Ask the user to try it on a device, then record it "
             "with `mobile-harness task tested --by user` (or agent, not_tested).",
         ]
+    if commit_message:
+        lines += ["", f"Suggested commit message (the project's style): {commit_message}"]
     lines += [
         "",
         "Next: the user decides: close (optionally with a commit), push, request a "

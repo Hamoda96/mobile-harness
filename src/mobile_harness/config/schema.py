@@ -5,6 +5,8 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+from .. import architecture
+
 SCHEMA_VERSION = 1
 PROVIDERS = ("claude", "codex", "agy")
 ROLES = ("planner", "implementer", "qa")
@@ -112,6 +114,8 @@ DEFAULT_PROJECT: dict[str, Any] = {
     },
     "locales": {"supported": ["en"]},
     "checks": {"definition_of_done": ["compile", "lint", "impacted_tests", "detectors"]},
+    # architecture.<platform> = a profile id, or "existing" for the project's own pattern.
+    "architecture": {},
 }
 
 
@@ -152,6 +156,7 @@ def validate(cfg: dict[str, Any]) -> list[str]:
         value = cfg.get("budget", {}).get(size)
         if value is not None and (not isinstance(value, int) or value <= 0):
             problems.append(f"budget.{size} must be a positive whole number of tokens")
+    problems += architecture.problems(cfg)
     return problems
 
 

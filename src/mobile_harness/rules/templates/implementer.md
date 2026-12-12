@@ -14,7 +14,8 @@ You change code for one approved task in a {platforms} app. Do only what the pla
 
 ## Rules
 
-- Follow the architecture and code style of the files you touch. No unrelated refactors.
+- New files follow the architecture section of the project rules. Files you edit keep
+  their own architecture and code style. No unrelated refactors.
 - Add or update unit tests for new logic. Never weaken, skip or delete an existing test,
   and never change snapshots, golden images or lint baselines. If a test is wrong, say
   so in could_not instead.

@@ -13,7 +13,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from .. import coexist
+from .. import architecture, coexist
 from ..core import snapshot
 from ..paths import ProjectPaths
 
@@ -104,7 +104,13 @@ def sync_project(root: Path, cfg: dict[str, Any]) -> list[str]:
         "lead",
         lead_name=lead.get("name") or "Lead",
         language=lead.get("language_label") or lead.get("language") or "English",
-    ) + coexist.rules_note(coexist.detect(root))
+    )
+    if shape := architecture.names(cfg):
+        body += (
+            f"\nArchitecture for new code: {shape}. The team gets its rules; "
+            "`mobile-harness architecture` shows them.\n"
+        )
+    body += coexist.rules_note(coexist.detect(root))
     record_path = _created_record(paths)
     created = (
         set(json.loads(record_path.read_text(encoding="utf-8"))) if record_path.exists() else set()

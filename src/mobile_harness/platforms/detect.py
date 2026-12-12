@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -13,6 +14,7 @@ SKIP_DIRS = {
     ".gradle",
     "node_modules",
     "Pods",
+    "Carthage",
     ".dart_tool",
     "DerivedData",
     ".idea",
@@ -20,6 +22,23 @@ SKIP_DIRS = {
     ".expo",
     "vendor",
 }
+MAX_SOURCE_FILES = 20000
+
+
+def source_files(
+    root: Path, suffixes: tuple[str, ...], limit: int = MAX_SOURCE_FILES
+) -> list[Path]:
+    """Project files with these endings, in a stable order. Build output, dependencies and
+    hidden folders are never entered, so a big node_modules or Pods folder costs nothing."""
+    found: list[Path] = []
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
+        for name in sorted(files):
+            if name.endswith(suffixes):
+                found.append(Path(folder) / name)
+                if len(found) >= limit:
+                    return found
+    return found
 
 
 @dataclass

@@ -44,7 +44,7 @@ review, or the Arabic layout breaks.
 | 🧾 **Evidence-first QA** | Every acceptance criterion gets a test, a screenshot, a log or a check. The report shows what was verified ✓ and what was not ⚠. |
 | 🔐 **Safety guard on every agent** | Native hooks in all three CLIs: no reading secrets, no store uploads, no pushes and no destructive commands without your one-time approval. |
 | ⛽ **Quota-aware fallback** | When a vendor hits its limit, the role moves to the next vendor you allowed, and resumes from the task file. |
-| 🏛️ **Architecture-aware** | Scans your project once (modules, UI toolkit, ViewModels or MVI, libraries) and every agent reads it. Legacy code keeps its existing style. |
+| 🏛️ **Architecture-aware** | Detects how your app is built (MVVM or MVI, TCA, Bloc, Riverpod, Redux…), asks once which architecture new code follows, and gives every agent the same rules from official guidance. Legacy code keeps its existing style. |
 | 📏 **Rules that stick** | When you correct the team, the lead proposes one short project rule. Once you agree, every agent follows it in every task. |
 
 ## How a task flows
@@ -97,7 +97,7 @@ pipx install mobile-harness        # or: uv tool install mobile-harness
 
 mobile-harness setup global        # once per machine: CLIs, lead, team, models, git, guard
 cd path/to/your/app
-mobile-harness setup project       # once per project: platforms, variant, checks, scan, rules
+mobile-harness setup project       # once per project: platforms, architecture, checks, scan, rules
 mobile-harness doctor              # verify every agent is wired and the toolchain is ready
 ```
 
@@ -149,6 +149,8 @@ tester = "user"            # user | agent | both | checks_only
 - [Architecture](docs/architecture.md): the modules, the files on disk, and one agent call step by step.
 - [Safety](docs/safety.md): the guard, approvals, secrets, tests that cannot be gamed, and the known gaps.
 - [Configuration](docs/configuration.md): every setting, globally and per project.
+- [Architecture profiles](docs/architecture-profiles.md): the profiles per platform, what the
+  scan finds, what agents are told, and the suggested commit message.
 - [Coexistence](docs/coexistence.md): working next to other agent setups, such as the older
   android-agent-harness kit.
 - [Android](docs/platforms/android.md): detection, impacted-module checks, Android detectors and doctor.

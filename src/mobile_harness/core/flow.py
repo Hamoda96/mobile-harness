@@ -19,7 +19,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import config, proc
+from .. import architecture, config, conventions, proc
 from ..config.schema import VENDOR
 from ..debuglog import DebugLog
 from ..detectors import Finding, Severity, run_all
@@ -152,11 +152,22 @@ class Harness:
         return list(configured) or detect(self.root).platforms
 
     def project_rules(self) -> str:
-        return (
-            self.paths.rules.read_text(encoding="utf-8")
+        """The project's rules, then the chosen architecture (the rules win on conflict)."""
+        rules = (
+            self.paths.rules.read_text(encoding="utf-8").strip()
             if self.paths.rules.exists()
             else "(none yet)"
         )
+        shape = self.architecture()
+        if shape:
+            rules += (
+                "\n\n## Architecture for new code (the rules above win if they conflict)"
+                f"\n\n{shape}"
+            )
+        return rules
+
+    def architecture(self) -> str:
+        return architecture.rules_text(self.cfg, self.platforms())
 
     def understanding(self, limit: int = 6000) -> str:
         if not self.paths.understanding.exists():
@@ -606,6 +617,8 @@ def qa_step(h: Harness) -> StepResult:
             for f in findings
         )
         or "None.",
+        architecture=h.architecture()
+        or "Not chosen for this project: new code should follow the nearest existing code.",
         diff=_diff_for_review(h, task, tree),
     )
     outcome = h.run_agent(task, "qa", prompt, author_vendor=VENDOR.get(author or ""))
@@ -943,6 +956,14 @@ def review_report(h: Harness) -> StepResult:
         Finding(**{**f, "severity": Severity(f["severity"])})
         for f in (h.load_json(task, "findings.json") or [])
     ]
+    commit_message = None
+    if task.type not in (TaskType.REVIEW, TaskType.QUESTION) and task.agent_files:
+        commit_message = conventions.suggest_commit(
+            conventions.detect(h.root),
+            task_type=str(task.type),
+            title=task.title,
+            request=task.request,
+        )
     text = report.review_pack(
         task,
         plan_data=h.load_json(task, "plan.json"),
@@ -952,6 +973,7 @@ def review_report(h: Harness) -> StepResult:
         usage=h.ledger.total(task.id),
         runs=h.ledger.runs(task.id),
         current_tree=tree,
+        commit_message=commit_message,
     )
     return StepResult(True, text, str(task.state))
 

@@ -487,3 +487,45 @@ class PlanCheckTests(FlowTestCase):
             "you_asked is empty: restate the user's request as bullets.",
             flow.plan_problems({**PLAN, "you_asked": []}),
         )
+
+
+class ArchitectureTests(FlowTestCase):
+    project_cfg = {"project": {"platforms": ["android"]}, "architecture": {"android": "mvi"}}
+
+    def test_every_role_gets_the_chosen_architecture(self) -> None:
+        git(self.root, "commit", "-q", "--allow-empty", "-m", "feat(home): list")
+        git(self.root, "commit", "-q", "--allow-empty", "-m", "fix(home): crash")
+        self.start(Size.M)
+        self.team.planner.append(PLAN)
+        flow.run_pipeline(self.harness())
+        self.assertTrue(flow.approve_plan(self.harness()).ok)
+        self.team.implementer.append(edit((THEME, "val dark = true\n")))
+        self.team.qa.append(QA_PASS)
+        result = flow.run_pipeline(self.harness())
+        self.assertTrue(result.ok, result.message)
+        for role in ("planner", "implementer"):
+            prompt = self.team.prompts[role][0]
+            self.assertIn("## Architecture for new code", prompt, role)
+            self.assertIn("### Android: MVI-flavored MVVM", prompt, role)
+        qa = self.team.prompts["qa"][0]
+        self.assertIn("onIntent", qa)
+        self.assertIn("New code that breaks the architecture above is a finding", qa)
+        pack = flow.review_report(self.harness()).message
+        self.assertIn("Suggested commit message (the project's style): feat: dark mode", pack)
+
+    def test_without_a_choice_qa_is_told_to_follow_existing_code(self) -> None:
+        paths = ProjectPaths(self.root)
+        config.save_project(deep_merge(DEFAULT_PROJECT, {}), paths)
+        h = self.harness()
+        self.assertEqual(h.architecture(), "")
+        self.assertNotIn("Architecture for new code", h.project_rules())
+        self.start(Size.M)
+        self.team.planner.append(PLAN)
+        flow.run_pipeline(self.harness())
+        self.assertTrue(flow.approve_plan(self.harness()).ok)
+        self.team.implementer.append(edit((THEME, "val dark = true\n")))
+        self.team.qa.append(QA_PASS)
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        self.assertIn("Not chosen for this project", self.team.prompts["qa"][0])
+        pack = flow.review_report(self.harness()).message
+        self.assertIn("Suggested commit message (the project's style): Dark mode", pack)

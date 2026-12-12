@@ -19,6 +19,10 @@ judge the change; the diff below is the change itself.
 
 {findings}
 
+## Architecture for new code
+
+{architecture}
+
 ## The change
 
 ```diff
@@ -32,6 +36,8 @@ judge the change; the diff below is the change itself.
 - Hunt for real bugs: crashes, wrong state, lifecycle and configuration changes, process
   death, empty, loading and error states, threading and the main thread, leaks, RTL,
   accessibility, security, and data that existing users already have.
+- New code that breaks the architecture above is a finding: major if it puts data access
+  or business logic in the UI layer, otherwise minor. Old code keeps its own style.
 - Every finding needs the file, the line, the problem and how to reproduce it. No style
   comments.
 - Severity: critical (wrong behavior, crash or data loss), major (likely bug), minor.

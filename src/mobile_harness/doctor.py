@@ -7,7 +7,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import coexist, config
+from . import architecture, coexist, config
 from .core import snapshot
 from .paths import ProjectPaths, find_project_root
 from .platforms.android import doctor as android_doctor
@@ -147,7 +147,35 @@ def project_checks(start: Path | None = None) -> list[Line]:
     lines.append(Line(not problems, "config", "valid" if not problems else "; ".join(problems)))
     for note in config.warnings(cfg):
         lines.append(Line(None, "config", note))
+    if paths.config.exists():
+        lines += architecture_checks(detection.platforms, cfg)
     lines += coexistence_checks(root, cfg)
+    return lines
+
+
+def architecture_checks(platforms: list[str], cfg: dict) -> list[Line]:
+    """Whether new code has a chosen architecture on each platform."""
+    picks = architecture.chosen(cfg)
+    shared_ui = picks.get("kmp") in ("shared-ui", "shared-logic")
+    lines = []
+    for platform in platforms:
+        if not architecture.for_platform(platform) or (platform == "ios" and shared_ui):
+            continue
+        label = architecture.LABEL[platform]
+        pick = picks.get(platform)
+        if pick:
+            profile = architecture.get(platform, pick)
+            name = profile.name if profile else "the project's own pattern"
+            lines.append(Line(True, f"architecture ({label})", name))
+        else:
+            lines.append(
+                Line(
+                    None,
+                    f"architecture ({label})",
+                    "not chosen: agents copy the nearest existing code",
+                    "Run: mobile-harness setup project",
+                )
+            )
     return lines
 
 
