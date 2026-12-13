@@ -236,7 +236,6 @@ def run(
             if not base.ok:
                 say(f"{task.id}: skipped: {base.message}")
                 continue
-            shutil.rmtree(base.app / ".git", ignore_errors=True)
             for variant in variants:
                 for number in range(1, repeat + 1):
                     work = top / task.id / f"{variant.name}-{number}"
@@ -263,5 +262,5 @@ def run(
         if keep:
             say(f"Kept the app copies and logs in {top}")
         else:
-            shutil.rmtree(top, ignore_errors=True)
+            eval_app.remove_tree(top)
     return results

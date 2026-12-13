@@ -7,7 +7,6 @@ problems says what the golden task expects. The good solution must pass.
 
 from __future__ import annotations
 
-import shutil
 import tempfile
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -94,7 +93,6 @@ def run(
                 say(f"{task.id}: skipped ({base.message.splitlines()[-1] if base.log else ''})")
                 continue
             # The base copy keeps its packages; each case gets its own copy of it.
-            shutil.rmtree(base.app / ".git", ignore_errors=True)
             # The good change first: a warning it shows too does not tell a defect apart.
             cases.sort(key=lambda case: case[0] != task.solution)
             good_findings = ""
@@ -121,12 +119,12 @@ def run(
                 results.append(result)
                 say(f"{task.id} / {name}: {outcome}")
                 if not keep:
-                    shutil.rmtree(work, ignore_errors=True)
+                    eval_app.remove_tree(work)
     finally:
         if keep:
             say(f"Kept the app copies in {top}")
         else:
-            shutil.rmtree(top, ignore_errors=True)
+            eval_app.remove_tree(top)
     return results
 
 

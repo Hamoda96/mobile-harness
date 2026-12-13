@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import shutil
+import stat
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -38,6 +41,21 @@ class Prepared:
         return "\n".join(self.log[-6:])
 
 
+def remove_tree(path: Path) -> None:
+    """Delete a folder, including git's read-only object files (Windows refuses those)."""
+
+    def writable(func, target, _exc) -> None:  # type: ignore[no-untyped-def]
+        os.chmod(target, stat.S_IWRITE)
+        func(target)
+
+    if not path.exists():
+        return
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=writable)
+    else:
+        shutil.rmtree(path, onerror=writable)
+
+
 def git(app: Path, *args: str) -> proc.Result:
     return proc.run(["git", *GIT_ID, *args], cwd=app, timeout=120)
 
@@ -51,7 +69,8 @@ def prepare(task: GoldenTask, dest: Path, *, base: Path | None = None) -> Prepar
     """
     out = Prepared(False, dest)
     if base is not None:
-        shutil.copytree(base, dest, symlinks=True)
+        # The base copy's own .git is left out: each case starts its own history.
+        shutil.copytree(base, dest, symlinks=True, ignore=shutil.ignore_patterns(".git"))
     else:
         shutil.copytree(task.fixture, dest, ignore=SKIP)
         for command in task.prepare:
