@@ -22,7 +22,10 @@ For every request that changes code:
    (or `both`, `not_tested`). Only when the user asks an agent to try it on a device (for
    screenshots or a video): `mobile-harness task device-test --note -` (stdin: what to
    try; add `--platform ios` or `android` if the app has both), then step 2. The report
-   shows what it found and the files; a passing test records `agent` by itself.
+   shows what it found and the files; a passing test records `agent` by itself. If the app
+   needs a login, the tester uses the test accounts (`mobile-harness test-accounts`); when
+   there is none, ask the user to add one in their own terminal:
+   `mobile-harness test-accounts add qa`. Never ask for a password in the chat.
 5. Do what the user decides: `mobile-harness task close` (add `--commit -m "<message>"` only
    if they want a commit; offer the report's suggested message), `mobile-harness task push`,
    `mobile-harness task change -` (stdin), or `mobile-harness task rollback`.

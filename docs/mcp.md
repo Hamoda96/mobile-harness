@@ -37,6 +37,7 @@ Optional for this project:
 |---|---|---|---|
 | `MobileBuildMCP` | [getsentry/MobileBuildMCP](https://github.com/getsentry/MobileBuildMCP) (Sentry, MIT), formerly XcodeBuildMCP | iOS, on a Mac with Node.js | core |
 | `agent-device` | [callstack/agent-device](https://github.com/callstack/agent-device) (Callstack, MIT) | Android, iOS, Kotlin Multiplatform, with Node.js 22.12 or newer | core: [device tests](device-testing.md) |
+| `mobile-harness` | mobile-harness itself (`mobile-harness mcp serve`) | Android, iOS, Kotlin Multiplatform | added by `mobile-harness test-accounts add`: its one tool types a [test account](device-testing.md#logging-in-test-accounts)'s login for the tester |
 | `xcode` | [Xcode's own MCP server](https://developer.apple.com/documentation/xcode/giving-external-agents-access-to-xcode) (`xcrun mcpbridge`, Apple) | iOS, Xcode 26.3 or newer | optional |
 | `kotlinlang` | [the Kotlin documentation server](https://github.com/Kotlin/kotlin-agent-skills#kotlin-documentation-mcp-server) (JetBrains) | Android, Kotlin Multiplatform | optional |
 | `linear` | [Linear's MCP server](https://linear.app/docs/mcp) (remote, OAuth) | every platform: a ticket tracker | `mobile-harness tickets` |
@@ -107,6 +108,8 @@ The guard checks every MCP tool call in all three CLIs, whatever the server:
 - **Files follow the file rules.** A tool that writes a file, such as Xcode's
   `XcodeWrite`, gets the same checks as an agent's own edits: no secrets, no guard
   files, no `project.pbxproj` by hand, nothing for read-only roles.
+- **The harness's own tool is the tester's.** `fill_test_account` works only for the
+  device tester, during its device test; everyone else is refused.
 - **Catalog tools are known by name.** Every tool of the pinned MobileBuildMCP and
   agent-device versions is listed as read, build, device or ask. For other servers the guard reads the words of
   the tool's name, and when in doubt it does not count a tool as read-only.

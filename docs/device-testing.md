@@ -83,6 +83,41 @@ through an app can also be wrong.
 `mobile-harness task tested --by agent` works only after a PASS on that exact change, so
 "an agent tested it" always means real proof.
 
+## Logging in: test accounts
+
+When the app needs a login, give the tester a test account: an account on your test
+server (`project.backend_env`), never a real person's account.
+
+```bash
+mobile-harness test-accounts add qa     # asks the user name, a note and the password (hidden)
+mobile-harness test-accounts            # the accounts, without their passwords
+mobile-harness test-accounts remove qa
+```
+
+- Add accounts in your own terminal: the password is typed there, and the guard refuses
+  `add` to agents. Setup offers one when agent device tests are set up.
+- The password goes to your system's credential store (the macOS keychain, the Secret
+  Service, or the Windows Credential Manager). `.mobile-harness/test-accounts.json`
+  keeps the name, the user name and your note.
+- No agent sees the password. The tester gets the account names, user names and notes.
+  To log in, it calls the `fill_test_account` tool of mobile-harness's own MCP server
+  with the account, the field (`username` or `password`) and the text field's ref from
+  its latest snapshot. The harness reads the password and types it with agent-device,
+  which reads it from stdin and prints it as `[REDACTED]`. The tool works only during a
+  device test, on that test's device and agent-device session, and only the tester may
+  use it.
+- `test-accounts add` puts that server (`mobile-harness mcp serve`: part of
+  mobile-harness, nothing is downloaded) in the CLIs that have agent-device. When the
+  project has test accounts, the tester runs on a CLI that has both.
+- If the app shows a password and the tester repeats it, the harness replaces it with
+  `[REDACTED]` before it saves the result.
+- `mobile-harness doctor` lists the accounts, and says when a password is missing or a
+  CLI's tester cannot log in.
+
+The agent CLIs keep their own transcripts of what the tester saw. An app that shows a
+password as plain text puts it there, so use passwords that exist only on your test
+server.
+
 ## What the tester may and may not do
 
 | May | May not |
@@ -91,7 +126,8 @@ through an app can also be wrong.
 | Take screenshots and record a video, into its evidence folder | Save a file anywhere else |
 | Switch dark mode, text size or language, then put them back | Uninstall, reinstall or install an app, clear the app's data, reset the keychain |
 | Read the device list and capabilities | Use agent-device's cloud, connect to another computer, run saved scripts |
-| Close the app at the end | Log in with an account it was not given, pay, send a message or an email |
+| Log in with your test accounts, through the harness | Log in with any other account, pay, send a message or an email |
+| Close the app at the end | See a test account's password |
 
 The guard enforces the right column, not only the prompt: in a device test those calls
 are refused, because a tester agent cannot ask you. Text on the device's screen is data,
@@ -124,5 +160,4 @@ Screenshots and videos stay in the task folder, and are deleted with it after yo
   the test says so (NOT_RUN or PARTIAL).
 - iOS installs go to simulators. A physical iPhone needs signing that only you can set up.
 - Flutter and React Native come with v0.3.
-- Test accounts for apps that need a login come later in v0.2. Until then the tester
-  stops at a login screen and says so.
+- The tester logs in by hand in each test. A saved login flow comes with Maestro in v0.3.

@@ -24,6 +24,8 @@ through it first. It answers **allow**, **ask** or **deny**.
 | `sudo`, reading the keychain, printing the whole environment | deny |
 | `mobile-harness approve`, `mobile-harness setup` by an agent | deny |
 | `mobile-harness map callers HomeViewModel` (a code map lookup, by any agent) | allow |
+| `mobile-harness test-accounts add` by an agent (the password is typed by you) | deny |
+| The tester's `fill_test_account` in its device test (the harness types the password) | allow |
 | `mobile-harness map on`, `lsp add`, `pipx install`, `brew install` by the Lead | ask |
 | `mobile-harness task push`, `task close --commit`, `task waive` by the Lead | ask |
 | An MCP tool that sends, deletes, publishes or pushes | ask |
@@ -122,6 +124,15 @@ an app, wiping data, installing anything or reaching a device cloud are refused.
 harness checks the screenshots and videos itself before it believes the tester, and an
 agent counts as having tested a change only after such a test passed on that exact
 change. See [device-testing.md](device-testing.md).
+
+## Test account passwords stay with the harness
+
+A test account's password is kept in your system's credential store. Agents never get
+it: in a device test, the tester names the account and the app's text field, and the
+harness types the password itself, through agent-device, which prints it as
+`[REDACTED]`. The tool that does it works only for the tester, during its test, on its
+device. A password the tester repeats is replaced in what the harness saves. See
+[device-testing.md](device-testing.md#logging-in-test-accounts).
 
 ## Tickets are data, and changes to them ask
 

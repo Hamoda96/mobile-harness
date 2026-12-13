@@ -19,7 +19,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import accounts, architecture, codemap, config, conventions, mcp, proc, skills
+from .. import accounts, architecture, codemap, config, conventions, mcp, proc, skills, testaccounts
 from ..config.schema import DEFAULT_DONE, ROLES, VENDOR
 from ..debuglog import DebugLog
 from ..detectors import Finding, Severity, run_all
@@ -989,6 +989,7 @@ def _tester_prompt(
     folder: Path,
     minutes: int,
     tree: str,
+    can_type: bool = False,
 ) -> str:
     plan = h.load_json(task, "plan.json") or {}
     criteria = set(evidence.device_criteria(plan))
@@ -1010,7 +1011,7 @@ def _tester_prompt(
         device=job.target.label,
         id_key="serial" if job.target.platform == "android" else "udid",
         device_id=job.target.ident,
-        session=f"mobile-harness-{task.id.split('-', 1)[0]}",
+        session=device_session.agent_session_name(task.id),
         app_id=installed.app_id,
         minutes=minutes,
         you_asked="\n".join(f"- {x}" for x in plan.get("you_asked", [])) or task.request,
@@ -1018,6 +1019,7 @@ def _tester_prompt(
         or "No written criteria: check that what the user asked works on the device.",
         note=f"\nThe user's words for this device test: {note}\n" if note else "",
         changed=stat or "(no file changes)",
+        accounts=testaccounts.tester_note(h.root, can_type=can_type),
         evidence=str(folder),
         example=str(folder / "settings-dark-mode.png"),
         profiles="If the change touches what the user sees, also check the changed screen "
@@ -1083,6 +1085,15 @@ def _device_test(
             not_run + "agent-device is not set up for the agents. If the user wants agent "
             "device tests: mobile-harness mcp add agent-device",
         )
+    # With test accounts, the tester runs where it can log in: a CLI that also has the
+    # harness's own server, whose tool types the password.
+    login = [cli for cli in clis if mcp.has_server(h.root, cli, mcp.HARNESS_SERVER)]
+    have_accounts = any(
+        testaccounts.has_password(h.root, a.name) for a in testaccounts.load(h.root)
+    )
+    can_type = have_accounts and bool(login)
+    if can_type:
+        clis = login
     platforms = device_test_platforms(h)
     platform = request.get("platform") or (platforms[0] if platforms else "")
     if not platforms:
@@ -1116,7 +1127,9 @@ def _device_test(
             folder.mkdir(parents=True, exist_ok=True)
             started = time.time()
             since = job.clock()
-            prompt = _tester_prompt(h, task, job, installed, folder.resolve(), minutes, tree)
+            prompt = _tester_prompt(
+                h, task, job, installed, folder.resolve(), minutes, tree, can_type
+            )
             device_session.start(
                 h.root,
                 task.id,
@@ -1125,6 +1138,8 @@ def _device_test(
                 platform=platform,
                 why=str(request.get("why", "asked")),
                 evidence=folder,
+                device_id=target.ident,
+                agent_session=device_session.agent_session_name(task.id),
             )
             author = task.agents.get("implementer", {}).get("provider")
             try:
@@ -1147,6 +1162,8 @@ def _device_test(
     if not outcome.ok or outcome.result is None:
         return finish("NOT_RUN", f"{not_run}{outcome.explain()}", base)
     data = outcome.result.data or {}
+    if have_accounts:  # a password the app showed on screen must not reach the task's files
+        data = testaccounts.scrub(h.root, data)
     prefix = f"device-{round_number}"
     kept, rejected = evidence.collect(
         evidence.named_files(data),

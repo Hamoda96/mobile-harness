@@ -19,6 +19,14 @@ class Prompter:
         answer = self._ask(f"{question}{hint}: ").strip()
         return answer or default
 
+    def secret(self, question: str) -> str:
+        """Hidden typing in a terminal; tests answer it like any other question."""
+        if self._ask is input:
+            import getpass
+
+            return getpass.getpass(f"{question}: ").strip()
+        return self._ask(f"{question}: ").strip()
+
     def confirm(self, question: str, default: bool = True) -> bool:
         hint = "Y/n" if default else "y/N"
         while True:

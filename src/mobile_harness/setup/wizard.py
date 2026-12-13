@@ -17,6 +17,7 @@ from .. import (
     lsp,
     mcp,
     skills,
+    testaccounts,
 )
 from .. import tickets as ticket_rules
 from ..architecture import Report
@@ -557,6 +558,39 @@ def _catalog_servers(p: Prompter, root: Path, cfg: dict[str, Any], providers: li
             p.say(f"  {change.rel}: added {', '.join(change.added)}")
 
 
+def _test_accounts(p: Prompter, root: Path) -> None:
+    """A login on a test server for agent device tests; the password goes to the keychain."""
+    if not mcp.device_test_clis(root) or not credstore.backend():
+        return
+    if testaccounts.load(root):
+        p.say("\n".join(testaccounts.describe(root)))
+        return
+    if not p.confirm(
+        "Does the app need a login to try a change? Add a test account for agent device tests "
+        "(on a test server, never a real person's account)?",
+        False,
+    ):
+        return
+    name = p.text("A short name for it", "qa")
+    username = p.text("User name")
+    note = p.text("What is it for? (optional, e.g. a premium user on staging)")
+    secret = p.secret("Password (hidden; agents never see it)")
+    try:
+        testaccounts.save(root, testaccounts.TestAccount(name, username, note), secret)
+    except (testaccounts.AccountError, credstore.StoreError) as exc:
+        p.say(f"Not saved: {exc} Later: mobile-harness test-accounts add {name}")
+        return
+    p.say(f"Saved {name}; its password is in {credstore.describe()}.")
+    try:
+        changes = mcp.harness_server_changes(root)
+    except mcp.McpError as exc:
+        p.say(f"The tester cannot log in yet: {exc}")
+        return
+    mcp.apply(root, changes)
+    for change in changes:
+        p.say(f"  {change.rel}: added {', '.join(change.added)} (it types the password)")
+
+
 def _account(p: Prompter, root: Path, cfg: dict[str, Any], global_cfg: dict[str, Any]) -> None:
     """Which GitHub account this project uses: its name, email and key, in .git/config."""
     found = accounts.load(global_cfg)
@@ -767,6 +801,7 @@ def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
     _code_map(p, root, cfg)
     _skills(p, root, cfg)
     _mcp(p, root, cfg)
+    _test_accounts(p, root)
     _code_intelligence(p, root, cfg)
     _tickets(p, root, cfg, global_cfg)
     config.save_project(cfg, paths)

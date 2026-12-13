@@ -32,6 +32,8 @@ class DeviceSession:
     why: str  # "asked" (the user asked for it) or "setting" (device.tester = agent)
     evidence: str  # the folder its screenshots and videos go to (absolute)
     role: str = ROLE
+    device_id: str = ""  # the serial (Android) or UDID (iOS) the tester was given
+    agent_session: str = ""  # the agent-device session the tester was told to use
 
     def minutes_left(self, now: float | None = None) -> int:
         """Whole minutes, rounded up: a 5-minute session shows 5 when it starts."""
@@ -40,6 +42,11 @@ class DeviceSession:
 
 def path(root: Path) -> Path:
     return root / PROJECT_DIRNAME / FILE
+
+
+def agent_session_name(task: str) -> str:
+    """The agent-device session of a task's device tests: `mobile-harness-007`."""
+    return f"mobile-harness-{task.split('-', 1)[0]}"
 
 
 def start(
@@ -51,9 +58,18 @@ def start(
     platform: str,
     why: str,
     evidence: Path,
+    device_id: str = "",
+    agent_session: str = "",
 ) -> DeviceSession:
     session = DeviceSession(
-        task, time.time() + minutes * 60, device, platform, why, str(evidence.resolve())
+        task,
+        time.time() + minutes * 60,
+        device,
+        platform,
+        why,
+        str(evidence.resolve()),
+        device_id=device_id,
+        agent_session=agent_session,
     )
     target = path(root)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -75,6 +91,8 @@ def current(root: Path, now: float | None = None) -> DeviceSession | None:
             why=str(data.get("why", "")),
             evidence=str(data["evidence"]),
             role=str(data.get("role", "")),
+            device_id=str(data.get("device_id", "")),
+            agent_session=str(data.get("agent_session", "")),
         )
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None

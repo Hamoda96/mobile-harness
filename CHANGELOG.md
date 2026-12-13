@@ -168,6 +168,18 @@ and the project uses [Semantic Versioning](https://semver.org/).
   whether each one's language server is installed. kotlin-lsp is offered but not
   recommended yet (JetBrains calls it Alpha; Android Gradle projects are experimental).
 
+- Test accounts for apps that need a login: `mobile-harness test-accounts add|list|remove`.
+  The password goes to your system's credential store, typed in your own terminal; the
+  name, user name and note to `.mobile-harness/test-accounts.json`. Setup offers one when
+  agent device tests are set up, doctor checks them, and `uninstall --purge` deletes them.
+- mobile-harness's own MCP server (`mobile-harness mcp serve`, in the catalog as
+  `mobile-harness`). Its one tool, `fill_test_account`, types a test account's user name
+  or password into the app through agent-device, in the running device test's session and
+  device, so no agent sees the password. Only the tester may use it, during its test.
+- The tester is told which test accounts it may use and how to log in. With test
+  accounts, it runs on a CLI that has the harness's server, and a password it repeats is
+  replaced with [REDACTED] in the saved result.
+
 ### Changed
 - SwiftUI's `Text("...")` is no longer reported as hardcoded text: it is localized by
   itself. UIKit text set in code is reported instead, and left or right anchors and
@@ -203,7 +215,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Every agent may run `mobile-harness map` lookups, also read-only ones. Turning the map
   on or off, installing Graphify, changing Claude's plugins, and `pipx` or `brew`
   installs ask first. A running `graphify` may only look things up.
-- A device session shows its minutes left rounded up.
+- A device session shows its minutes left rounded up, and records the device and the
+  agent-device session its tester was given.
+- The guard refuses `mobile-harness mcp serve` and `test-accounts add` to agents, and asks
+  before `test-accounts remove`.
 
 ### Fixed
 - Backups made in the same second no longer overwrite each other.
