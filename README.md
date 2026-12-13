@@ -14,10 +14,10 @@
   <img alt="No telemetry" src="https://img.shields.io/badge/telemetry-none-brightgreen.svg">
 </p>
 
-> **Status: pre-release, built in the open.** v0.1 (the core and Android) and v0.2 (iOS
-> and Kotlin Multiplatform) are complete, and Flutter and React Native (v0.3) are being
-> built (see the [roadmap](#roadmap)). It will be tried on a real app before its first release. Watch
-> the repository to hear when it ships.
+> **Status: release candidate (1.0.0rc1), built in the open.** Everything on the
+> [roadmap](#roadmap) through v1.0 is built: the core, Android, iOS, Kotlin Multiplatform,
+> Flutter, React Native, and the evals. Before 1.0.0 it will be tried on a real app, and
+> the agent evals will be run and published. Watch the repository to hear when it ships.
 
 ---
 
@@ -52,7 +52,7 @@ review, or the Arabic layout breaks.
 | 🧰 **Official skills, checked** | Setup offers the agent skills that fit your project, from Google, JetBrains and other trusted authors, pinned to a reviewed commit and hash, with telemetry off. Skills never outrank the team rules. With the caveman skill, the Lead's replies get short and keep every fact. |
 | 🗺️ **A code map, for zero tokens** | Graphify maps your code on your computer, with no AI. Agents look up a function's callers, tests and definition instead of reading whole folders, and the harness refreshes the map before each turn. |
 | 🧠 **Type errors right after each edit** | Setup offers Claude Code's official Swift, Kotlin and TypeScript language-server plugins, for this project only, so Claude sees an error before the build does. |
-| 🔌 **One MCP setup for every CLI** | Setup offers the official MCP servers for your platforms (MobileBuildMCP for iOS, Xcode's own server, the Kotlin docs) and writes them for Claude Code, Codex and Antigravity at once, pinned, telemetry off. Device and simulator tools still ask you first. |
+| 🔌 **One MCP setup for every CLI** | Setup offers the official MCP servers for your platforms (MobileBuildMCP for iOS, Xcode's own server, the Kotlin docs, the Dart and Flutter server, Maestro) and writes them for Claude Code, Codex and Antigravity at once, pinned, telemetry off. Device and simulator tools still ask you first. |
 | 🔗 **Your own servers, in every CLI** | The MCP servers you set up in one CLI (a ticket tracker, a design tool) are imported once and added to all three. Their secrets move to your keychain; the CLIs start them through mobile-harness, so no file holds a token. |
 | 🎫 **Tickets, read at the source** | Name a ticket and the Lead reads it from Linear, Jira, GitHub Issues or your own tracker, and the team plans from its real text. Tickets are written in your team's language and style, and every change to one asks you first. |
 | 👥 **The right GitHub account per project** | Personal and work accounts on one computer: each project commits with its own name and email, and pushes with its own key or login. No tokens are stored: gh keeps them, and agents never see them. |
@@ -100,11 +100,11 @@ translations, hardcoded text, RTL) already read every platform's files.
 ## Quickstart
 
 > Requires Python 3.11+, git, and at least one of: Claude Code, Codex CLI, Antigravity CLI.
-> Not on PyPI yet: v0.1 will be the first release. Until then, install from GitHub with
-> `pipx install git+https://github.com/Hamoda96/mobile-harness`.
+> Not on PyPI yet: install from GitHub.
 
 ```bash
-pipx install mobile-harness        # or: uv tool install mobile-harness
+pipx install git+https://github.com/Hamoda96/mobile-harness
+# or: uv tool install git+https://github.com/Hamoda96/mobile-harness
 
 mobile-harness setup global        # once per machine: CLIs, lead, team, models, git, guard
 cd path/to/your/app
@@ -117,6 +117,9 @@ Then open your lead in its CLI (for example `claude`) and talk to it:
 ```
 > Add an empty state to the orders screen.
 ```
+
+What to have ready on each platform, what setup asks, and what the checks do:
+[Quickstart for Android, iOS, Kotlin Multiplatform, Flutter and React Native](docs/quickstart.md).
 
 ## Safety model
 
@@ -171,6 +174,7 @@ enabled = true             # the code map: Graphify, on this computer, code only
 
 ## Documentation
 
+- [Quickstart](docs/quickstart.md): what to have ready on each platform, what setup asks, and your first tasks.
 - [Concepts](docs/concepts.md): the lead, the team, tasks, snapshots, gates, QA and the review pack.
 - [Architecture](docs/architecture.md): the modules, the files on disk, and one agent call step by step.
 - [Safety](docs/safety.md): the guard, approvals, secrets, tests that cannot be gamed, and the known gaps.
@@ -206,10 +210,11 @@ agent alone and with parts turned off; those numbers come after the first runs.
 
 ## Roadmap
 
-- **v0.1**: the core, all three providers, and Android end to end.
-- **v0.2**: iOS and Kotlin Multiplatform, and each platform's official agent skills and MCP servers, curated and pinned.
-- **v0.3**: Flutter and React Native.
-- **v1.0**: published evaluations and complete docs.
+- ✅ **v0.1**: the core, all three providers, and Android end to end.
+- ✅ **v0.2**: iOS and Kotlin Multiplatform, and each platform's official agent skills and MCP servers, curated and pinned.
+- ✅ **v0.3**: Flutter and React Native, Maestro regression flows, and their skills and MCP servers.
+- ✅ **v1.0 release candidate**: evals (golden tasks, gate evals, agent evals with parts turned off), task metrics, and complete docs.
+- **v1.0.0**: tried on a real app, with the agent evals' numbers published.
 - **Later**: crash-to-fix from Crashlytics or Sentry, design-to-code from Figma, release checklists, CI parity.
 
 ## Contributing

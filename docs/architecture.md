@@ -33,6 +33,7 @@ flowchart TB
 | `core/snapshot.py` | Snapshots with a temporary index, diffs, and the rollback that only touches the agents' files. |
 | `core/approvals.py` | One-time approvals: request, grant, consume. |
 | `core/ledger.py` | Every agent run with its tokens, cost and duration. |
+| `core/metrics.py` | What each finished task cost and how often the work came back (`mobile-harness metrics`). |
 | `core/report.py` | Questions, plans and the review pack, as text. |
 | `core/device_session.py`, `core/evidence.py` | A device test's permission for its tester agent, and the core's own check of its screenshots and videos. |
 | `providers/` | One adapter per CLI: the command, the output parser, error classification, fallback and cooldowns, the models each CLI offers, and the agy quota check. |
@@ -54,6 +55,7 @@ flowchart TB
 | `tickets.py` | Where a project's tickets are, which server reads them, the ticket language and style, and the Lead's ticket rules. |
 | `accounts.py` | GitHub accounts: each project's commit identity, SSH key or token helper, in its own git config. |
 | `redact.py`, `debuglog.py` | Secret masking, and the local debug log. |
+| `evals/` | Golden tasks (`spec.py`), fresh fixture copies (`app.py`), gate evals with no agents (`gates.py`), agent evals with parts turned off (`runner.py`) and their tables (`report.py`). The tasks and fixture apps are in the repository's `evals/` folder. |
 
 ## Files on disk
 
@@ -66,6 +68,7 @@ Per project, in `.mobile-harness/` (hidden from git through `.git/info/exclude`)
   understanding.md      the project summary from `scan`
   history.md            one line per finished task
   usage.jsonl           every agent run: tokens, cost, duration
+  metrics.jsonl         every finished task: tokens, QA and check failures, sent back, time
   approvals/            pending and granted approvals
   mcp.json              the MCP servers mobile-harness added, per CLI
   account.json          the GitHub account in use, and the git settings it replaced

@@ -39,11 +39,25 @@ a line when known, and a one-line hint. Please add:
 
 ## Adding a skill or MCP server to the catalog
 
-The catalog (`src/mobile_harness/catalog/catalog.toml`) is an allowlist. To propose an entry:
+The catalogs (`src/mobile_harness/skills/catalog.py` for skills, `src/mobile_harness/mcp/catalog.py`
+for MCP servers) are allowlists. To propose an entry:
 
 - it must come from an official vendor or a well-known author,
 - it must use a permissive license (MIT, Apache-2.0, BSD, ISC),
 - pin it to an exact commit or version, and note its telemetry opt-out if it has telemetry.
+
+## Adding a golden task
+
+Golden tasks live in `evals/tasks/<id>/` (see [docs/evals.md](docs/evals.md)). A good one:
+
+- asks for something a real user would, in their words, on one of the fixture apps,
+- has hidden acceptance tests that check behavior, not one way to write it,
+- names in the request any function or file the hidden tests use,
+- comes with a `solution.patch` that passes `mobile-harness eval gates`, and defect patches
+  that each break one thing the checks should catch.
+
+Make patches with `git add -A && git diff --cached` so new files are included, and run
+`mobile-harness eval gates --task <id>` before you open the pull request.
 
 ## Commit messages
 
