@@ -666,7 +666,7 @@ class CatalogTests(TempHomeTestCase):
         self.assertEqual(sum(len(group) for group in groups), len(names), "no tool in two lists")
         self.assertEqual(server.agent_tools, server.read_tools, "agents only read by themselves")
         self.assertIn(("AGENT_DEVICE_NO_UPDATE_NOTIFIER", "1"), server.env)
-        self.assertEqual(server.platforms, ("android", "ios", "kmp"))
+        self.assertEqual(server.platforms, ("android", "ios", "kmp", "flutter", "react-native"))
 
 
 class SettingsTests(TempHomeTestCase):

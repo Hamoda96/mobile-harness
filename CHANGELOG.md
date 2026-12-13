@@ -205,6 +205,13 @@ and the project uses [Semantic Versioning](https://semver.org/).
   subflow; `mobile-harness flows keep` adds them to `.maestro/`, and `mobile-harness flows
   run` runs the suite. Logins read the test account from `MAESTRO_MH_*` variables, so no
   password is in a file or on a command line. Maestro analytics and update checks are off.
+- Flutter and React Native tools (v0.3): reviewed, pinned skills from flutter/agent-plugins
+  (architecture, widget tests, layout fixes; localization, json_serializable, go_router and
+  mockito when the app uses them), callstackincubator/agent-skills (React Native best
+  practices, React Navigation) and expo/skills (Expo, Expo Router). MCP servers: the Dart
+  and Flutter server (`dart mcp-server`, core for Flutter, analytics off), Maestro MCP and
+  Expo MCP (optional). agent-device and the harness's own server are offered for Flutter
+  and React Native too.
 
 ### Changed
 - SwiftUI's `Text("...")` is no longer reported as hardcoded text: it is localized by

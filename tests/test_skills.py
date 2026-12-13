@@ -226,7 +226,7 @@ class CatalogTests(TempHomeTestCase):
             self.assertLessEqual(set(skill.platforms), set(catalog.EVERY_PLATFORM), skill.name)
             roles = {"planner", "implementer", "qa", "lead"}
             self.assertLessEqual(set(skill.roles), roles, skill.name)
-            self.assertIn(skill.source.license, ("MIT", "Apache-2.0"), skill.name)
+            self.assertIn(skill.source.license, ("MIT", "Apache-2.0", "BSD-3-Clause"), skill.name)
 
     def test_facts_pick_the_skills(self) -> None:
         root = write(
@@ -288,6 +288,39 @@ class InstallTests(TempHomeTestCase):
 
     def add(self, providers: tuple[str, ...] = ("claude", "codex", "agy")) -> install.Outcome:
         return install.add(self.root, self.skills, list(providers), runner=self.fake)
+
+    def test_flutter_and_react_native_facts(self) -> None:
+        root = write(
+            make_repo(self.tmp / "hybrid"),
+            {
+                "pubspec.yaml": (
+                    "name: shop\ndependencies:\n  flutter:\n    sdk: flutter\n"
+                    "  go_router: ^16.0.0\n"
+                    "dev_dependencies:\n  mockito: ^5.4.0\nflutter:\n  generate: true\n"
+                ),
+                "package.json": json.dumps(
+                    {"dependencies": {"expo": "~54.0.0", "expo-router": "~6.0.0"}}
+                ),
+            },
+        )
+        found = catalog.facts(root, ["flutter", "react-native"])
+        self.assertEqual(found, {"go-router", "mockito", "flutter-l10n", "expo", "expo-router"})
+        names = [s.name for s in catalog.recommended(["flutter", "react-native"], found)]
+        self.assertEqual(
+            names,
+            [
+                "caveman",
+                "flutter-apply-architecture-best-practices",
+                "flutter-add-widget-test",
+                "flutter-fix-layout-issues",
+                "flutter-setup-localization",
+                "flutter-setup-declarative-routing",
+                "dart-generate-test-mocks",
+                "react-native-best-practices",
+                "expo-overview",
+                "expo-router",
+            ],
+        )
 
     def test_installs_pinned_checked_and_local(self) -> None:
         outcome = self.add()

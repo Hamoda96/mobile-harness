@@ -48,10 +48,21 @@ need them.
 | `swiftdata-pro` | [twostraws](https://github.com/twostraws/SwiftData-Agent-Skill) | the app uses SwiftData |
 | `kotlin-tooling-agp9-migration` | [Kotlin/kotlin-agent-skills](https://github.com/Kotlin/kotlin-agent-skills) (JetBrains, Apache-2.0) | a KMP project on Android Gradle Plugin older than 9 |
 | `kotlin-tooling-native-build-performance`, `kotlin-tooling-cocoapods-spm-migration`, `kotlin-native-swift-export-migration`, `kotlin-tooling-java-to-kotlin` | Kotlin/kotlin-agent-skills | optional |
+| `flutter-apply-architecture-best-practices`, `flutter-add-widget-test`, `flutter-fix-layout-issues` | [flutter/agent-plugins](https://github.com/flutter/agent-plugins) (the Flutter team, BSD-3-Clause) | every Flutter project |
+| `flutter-setup-localization` | flutter/agent-plugins | the app has ARB translations or gen-l10n |
+| `flutter-implement-json-serialization` | flutter/agent-plugins | the app uses json_serializable |
+| `flutter-setup-declarative-routing` | flutter/agent-plugins | the app uses go_router |
+| `dart-generate-test-mocks` | flutter/agent-plugins | the tests use mockito |
+| `flutter-add-integration-test`, `dart-resolve-package-conflicts` | flutter/agent-plugins | optional |
+| `react-native-best-practices` | [callstackincubator/agent-skills](https://github.com/callstackincubator/agent-skills) (Callstack, MIT) | every React Native project |
+| `react-navigation` | callstackincubator/agent-skills | the app uses React Navigation |
+| `upgrading-react-native` | callstackincubator/agent-skills | optional |
+| `expo-overview` | [expo/skills](https://github.com/expo/skills) (Expo, MIT) | the app uses Expo |
+| `expo-router` | expo/skills | the app uses Expo Router |
+| `expo-upgrade` | expo/skills | optional |
 
 `mobile-harness skills` notes what to know about a skill before you add it, for example
 "some steps edit project.pbxproj; the guard blocks them, so you do those steps in Xcode".
-Flutter and React Native skills come with v0.3.
 
 ## Commands
 

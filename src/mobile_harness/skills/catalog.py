@@ -10,6 +10,7 @@ recommended when the project uses what it is about; "optional" is only listed.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -80,6 +81,19 @@ SWIFTDATA = Source(
     "MIT",
     "Paul Hudson",
 )
+FLUTTER = Source(
+    "flutter/agent-plugins",
+    "ff6d472ee66dbed566c4500edee460c94fde0a02",
+    "BSD-3-Clause",
+    "the Flutter team",
+)
+CALLSTACK = Source(
+    "callstackincubator/agent-skills",
+    "59e9d17446a248b21d86f078fcd0bd2d36db1ca4",
+    "MIT",
+    "Callstack",
+)
+EXPO = Source("expo/skills", "6ec5639dbb9c75b2e5ee89ff7f0b2c1c0bae9f1f", "MIT", "Expo")
 CAVEMAN = Source(
     "JuliusBrussee/caveman",
     "35c0b3066f039a5e49f07faec2585270da15e37f",  # v5.1.0
@@ -344,6 +358,161 @@ SKILLS: tuple[Skill, ...] = (
     ),
 )
 
+FLUTTER_SKILLS: tuple[Skill, ...] = (
+    Skill(
+        "flutter-apply-architecture-best-practices",
+        FLUTTER,
+        "skills/flutter-apply-architecture-best-practices",
+        "a41b999109cc3c2dc79ddbc05b5fd5f39ed08d5c6c17dab728a6b926d3a504de",
+        ("flutter",),
+        "core",
+        "Flutter's recommended app architecture: layers, view models, repositories",
+        roles=("planner", "implementer", "qa"),
+    ),
+    Skill(
+        "flutter-add-widget-test",
+        FLUTTER,
+        "skills/flutter-add-widget-test",
+        "5cfab5fd20d6b84e28e9b9cc278ac0c3fb2c89a7e850f2b900749b14cb367bbf",
+        ("flutter",),
+        "core",
+        "writing widget tests with WidgetTester",
+    ),
+    Skill(
+        "flutter-fix-layout-issues",
+        FLUTTER,
+        "skills/flutter-fix-layout-issues",
+        "66c9d468f894704bfd760c9c6f60651e634fadb099f1977ab9d4e2bf73eb5fc1",
+        ("flutter",),
+        "core",
+        "fixing overflow, unbounded size and other layout errors",
+    ),
+    Skill(
+        "flutter-setup-localization",
+        FLUTTER,
+        "skills/flutter-setup-localization",
+        "4b4214e30accca0601e7f1d929a44caaa126fe9440d80463198e6ab10e23cdc7",
+        ("flutter",),
+        "detected",
+        "translations with ARB files and gen-l10n",
+        when=("flutter-l10n",),
+    ),
+    Skill(
+        "flutter-implement-json-serialization",
+        FLUTTER,
+        "skills/flutter-implement-json-serialization",
+        "48727033cb05de551ef14264112e36e8aec015b3cf955fa2115cfdac6094fe69",
+        ("flutter",),
+        "detected",
+        "JSON models with json_serializable",
+        when=("json-serializable",),
+    ),
+    Skill(
+        "flutter-setup-declarative-routing",
+        FLUTTER,
+        "skills/flutter-setup-declarative-routing",
+        "566264ee0f746a8b4d571a0dec69d3d3f09c246591a3393d1fb67783661465bf",
+        ("flutter",),
+        "detected",
+        "navigation and deep links with go_router",
+        when=("go-router",),
+    ),
+    Skill(
+        "dart-generate-test-mocks",
+        FLUTTER,
+        "skills/dart-generate-test-mocks",
+        "d05e998208c3ce6cb266474d27fc27368428b3d4d633512321f903bfad56f948",
+        ("flutter",),
+        "detected",
+        "test mocks with mockito",
+        when=("mockito",),
+    ),
+    Skill(
+        "flutter-add-integration-test",
+        FLUTTER,
+        "skills/flutter-add-integration-test",
+        "ce8c06d4673db956810ffc2380e4c9305e068021eab72c0f3506dacdf0fa4027",
+        ("flutter",),
+        "optional",
+        "integration tests that run on a device",
+    ),
+    Skill(
+        "dart-resolve-package-conflicts",
+        FLUTTER,
+        "skills/dart-resolve-package-conflicts",
+        "0bdf74d7a0d3dfcd1b1f8a7d3014d65ad957c19adb3c2724387e3b7c75464725",
+        ("flutter",),
+        "optional",
+        "resolving pub version conflicts when upgrading packages",
+        roles=UPGRADE,
+    ),
+)
+
+REACT_NATIVE_SKILLS: tuple[Skill, ...] = (
+    Skill(
+        "react-native-best-practices",
+        CALLSTACK,
+        "skills/react-native-best-practices",
+        "03a527a04426ca72763396170997a51d6d07600100a549f09915a6b4e8dc10c1",
+        ("react-native",),
+        "core",
+        "React Native performance: re-renders, lists, animations, bundle size, memory",
+        notes="About 6.5 MB, mostly reference pictures.",
+    ),
+    Skill(
+        "react-navigation",
+        CALLSTACK,
+        "skills/react-navigation",
+        "7c68186b107a625be4e3a71157b5ee88af843b3b5d48aab03363239134d4844c",
+        ("react-native",),
+        "detected",
+        "screens, navigators and deep links with React Navigation",
+        when=("react-navigation",),
+    ),
+    Skill(
+        "upgrading-react-native",
+        CALLSTACK,
+        "skills/upgrading-react-native",
+        "c35cbd36fed8075e657160bee9cc7f06c839a008595a5b2f5b65480b865cfbf6",
+        ("react-native",),
+        "optional",
+        "upgrading React Native to a new version",
+        roles=UPGRADE,
+    ),
+    Skill(
+        "expo-overview",
+        EXPO,
+        "plugins/expo/skills/expo-overview",
+        "ca477599d6cc60eae11b8e1e216a5231984e9d3a2327b97067308027ef7fe7f9",
+        ("react-native",),
+        "detected",
+        "Expo and EAS: the SDK rules, and which Expo skill fits a task",
+        when=("expo",),
+    ),
+    Skill(
+        "expo-router",
+        EXPO,
+        "plugins/expo/skills/expo-router",
+        "ee023d92fdf52f8ddf50c267b72e453e592249110e9ad262ed186248bc296199",
+        ("react-native",),
+        "detected",
+        "file-based navigation with Expo Router",
+        when=("expo-router",),
+    ),
+    Skill(
+        "expo-upgrade",
+        EXPO,
+        "plugins/expo/skills/expo-upgrade",
+        "0fbe476e00eec104a22b593f6da3fd1c7b2f30ee3e110a29631d02503c955b20",
+        ("react-native",),
+        "optional",
+        "upgrading an Expo app to a new SDK",
+        roles=UPGRADE,
+        notes="It deletes node_modules and .expo to reinstall; the guard asks first.",
+    ),
+)
+
+SKILLS = SKILLS + FLUTTER_SKILLS + REACT_NATIVE_SKILLS
 BY_NAME = {skill.name: skill for skill in SKILLS}
 
 
@@ -386,7 +555,41 @@ def facts(root: Path, platforms: list[str], sources: Sources | None = None) -> s
             found.add("swiftdata")
         if any("import Testing" in f.text for f in swift):
             found.add("swift-testing")
+    if "flutter" in platforms:
+        pubspecs = "\n".join(f.text for f in sources.files("pubspec.yaml"))
+        for package, fact in (
+            ("json_serializable", "json-serializable"),
+            ("go_router", "go-router"),
+            ("mockito", "mockito"),
+        ):
+            if re.search(rf"^\s+{package}:", pubspecs, re.M):
+                found.add(fact)
+        if sources.paths(".arb") or re.search(r"^\s+generate:\s*true", pubspecs, re.M):
+            found.add("flutter-l10n")
+    if "react-native" in platforms:
+        deps = _package_deps(root)
+        for package, fact in (
+            ("@react-navigation/native", "react-navigation"),
+            ("expo", "expo"),
+            ("expo-router", "expo-router"),
+        ):
+            if package in deps:
+                found.add(fact)
     return found
+
+
+def _package_deps(root: Path) -> set[str]:
+    try:
+        data = json.loads((root / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    if not isinstance(data, dict):
+        return set()
+    names: set[str] = set()
+    for key in ("dependencies", "devDependencies"):
+        if isinstance(data.get(key), dict):
+            names |= set(data[key])
+    return names
 
 
 def for_platforms(platforms: list[str]) -> list[Skill]:
