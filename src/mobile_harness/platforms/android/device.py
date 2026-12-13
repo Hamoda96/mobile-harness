@@ -23,7 +23,7 @@ from typing import Any
 from ... import proc
 from ...core.locks import LockBusy, file_lock
 from ...paths import global_state_dir
-from ..results import Crash, SmokeResult
+from ..results import Crash, DeviceTarget, Installed, SmokeResult
 from .project import AndroidProject, Module, _read, _strip_comments
 
 EPOCH_LINE = re.compile(r"^\s*(?P<ts>\d{9,}\.\d+)\s")
@@ -165,6 +165,56 @@ def crashes_since(adb: str, serial: str, since: float, app_id: str | None) -> li
     return []
 
 
+def device_lock(serial: str) -> Path:
+    """One job per device, across projects: smoke launches and device tests."""
+    safe_serial = re.sub(r"[^\w.-]", "_", serial)
+    return global_state_dir() / "locks" / f"device-{safe_serial}.lock"
+
+
+def choose_target(
+    root: Path, project: AndroidProject, cfg: dict[str, Any]
+) -> tuple[DeviceTarget | None, str]:
+    """The connected device to use for the app, or why there is none."""
+    adb = adb_path(root)
+    if adb is None:
+        return None, "adb was not found"
+    if app_module(project, str(cfg.get("project", {}).get("app_module") or "")) is None:
+        return None, "no single app module (set project.app_module)"
+    device, why = choose_device(adb, str(cfg.get("device", {}).get("serial") or ""))
+    if device is None:
+        return None, why
+    return DeviceTarget("android", device.serial, device.label, device_lock(device.serial)), ""
+
+
+def install_app(
+    root: Path,
+    project: AndroidProject,
+    cfg: dict[str, Any],
+    target: DeviceTarget,
+    *,
+    timeout_s: float,
+    install: Any = None,
+) -> Installed:
+    """Build and install the app on the target with Gradle. Hold the target's lock.
+    `install` runs Gradle (tests pass their own)."""
+    from .checks import _module_variant, gradle
+
+    module = app_module(project, str(cfg.get("project", {}).get("app_module") or ""))
+    if module is None:
+        return Installed(False, "no single app module (set project.app_module)")
+    variant = str(cfg.get("project", {}).get("variant") or "debug")
+    task = f"{module.path}:install{_module_variant(module, variant)}"
+    run_gradle = install or gradle
+    installed = run_gradle(root, [task], timeout_s, 30 * 60, {"ANDROID_SERIAL": target.ident})
+    if not installed.ok:
+        tail = (installed.stdout + installed.stderr).strip().splitlines()[-1:] or [""]
+        return Installed(False, f"{task} failed ({tail[0][:200]})")
+    app_id = application_id(module, variant)
+    if not app_id:
+        return Installed(False, "the app's id is unknown")
+    return Installed(True, f"Installed {app_id} on {target.label}.", app_id)
+
+
 def smoke_launch(
     root: Path,
     project: AndroidProject,
@@ -175,65 +225,55 @@ def smoke_launch(
 ) -> SmokeResult:
     """Install, open the app, wait, and look for a crash. `install` runs Gradle (tests
     pass their own)."""
-    from .checks import _module_variant, gradle
-
-    device_cfg = cfg.get("device", {})
-    project_cfg = cfg.get("project", {})
-    adb = adb_path(root)
-    if adb is None:
-        return SmokeResult("SKIPPED", "Smoke launch skipped: adb was not found.")
-    module = app_module(project, str(project_cfg.get("app_module") or ""))
-    if module is None:
-        return SmokeResult(
-            "SKIPPED", "Smoke launch skipped: no single app module (set project.app_module)."
-        )
-    device, why = choose_device(adb, str(device_cfg.get("serial") or ""))
-    if device is None:
+    target, why = choose_target(root, project, cfg)
+    if target is None:
         return SmokeResult("SKIPPED", f"Smoke launch skipped: {why}.")
-    variant = str(project_cfg.get("variant") or "debug")
-    seconds = float(device_cfg.get("smoke_seconds", 8))
-    safe_serial = re.sub(r"[^\w.-]", "_", device.serial)
-    lock = global_state_dir() / "locks" / f"device-{safe_serial}.lock"
-    run_gradle = install or gradle
+    adb = adb_path(root) or "adb"
+    seconds = float(cfg.get("device", {}).get("smoke_seconds", 8))
     try:
-        with file_lock(lock, f"smoke launch for {root.name}", timeout_s=60, poll_s=2):
-            task = f"{module.path}:install{_module_variant(module, variant)}"
-            installed = run_gradle(
-                root, [task], timeout_s, 30 * 60, {"ANDROID_SERIAL": device.serial}
+        with file_lock(target.lock, f"smoke launch for {root.name}", timeout_s=60, poll_s=2):
+            installed = install_app(
+                root, project, cfg, target, timeout_s=timeout_s, install=install
             )
             if not installed.ok:
-                tail = (installed.stdout + installed.stderr).strip().splitlines()[-1:] or [""]
-                return SmokeResult(
-                    "SKIPPED", f"Smoke launch skipped: {task} failed ({tail[0][:200]})."
-                )
-            app_id = application_id(module, variant)
-            if not app_id:
-                return SmokeResult("SKIPPED", "Smoke launch skipped: the app's id is unknown.")
-            since = device_epoch(adb, device.serial) or time.time()
+                return SmokeResult("SKIPPED", f"Smoke launch skipped: {installed.message}.")
+            app_id = installed.app_id
+            since = device_epoch(adb, target.ident) or time.time()
             opened = proc.run(
-                [adb, "-s", device.serial, "shell", "monkey", "-p", app_id]
+                [adb, "-s", target.ident, "shell", "monkey", "-p", app_id]
                 + ["-c", "android.intent.category.LAUNCHER", "1"],
                 timeout=60,
             )
             if not opened.ok or "No activities found" in opened.stdout + opened.stderr:
                 return SmokeResult("SKIPPED", f"Smoke launch skipped: could not open {app_id}.")
             time.sleep(seconds)
-            crashes = crashes_since(adb, device.serial, since, app_id)
-            alive = proc.run([adb, "-s", device.serial, "shell", "pidof", app_id], timeout=20)
+            crashes = crashes_since(adb, target.ident, since, app_id)
+            alive = proc.run([adb, "-s", target.ident, "shell", "pidof", app_id], timeout=20)
     except LockBusy:
         return SmokeResult("SKIPPED", "Smoke launch skipped: the device is busy.")
     if crashes:
         crash = crashes[0]
         return SmokeResult(
             "FAIL",
-            f"The app crashed on launch on {device.label}: {crash.short()}",
+            f"The app crashed on launch on {target.label}: {crash.short()}",
             crash,
         )
     note = "" if alive.stdout.strip() else " It was not running at the end (it may close itself)."
     return SmokeResult(
         "PASS",
-        f"The app opened on {device.label} and ran {seconds:g} s without a crash.{note}",
+        f"The app opened on {target.label} and ran {seconds:g} s without a crash.{note}",
     )
+
+
+def clock(root: Path, serial: str) -> float:
+    """The device's time now (its crash log uses it), else this computer's."""
+    adb = adb_path(root)
+    return (device_epoch(adb, serial) if adb else None) or time.time()
+
+
+def crashes_during(root: Path, serial: str, since: float, app_id: str) -> list[Crash]:
+    adb = adb_path(root)
+    return crashes_since(adb, serial, since, app_id) if adb else []
 
 
 def capture_point(

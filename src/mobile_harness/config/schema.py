@@ -106,6 +106,7 @@ DEFAULT_GLOBAL: dict[str, Any] = {
         "smoke_seconds": 8,
         "crash_capture": False,  # read the app's crashes while you test a change
         "serial": "",  # which device, when several are connected
+        "session_minutes": 30,  # how long an agent's device test may use the device
     },
     # git.account: the GitHub account a project uses ("" = the computer's own git identity).
     "git": {"allow_commit": False, "allow_push": False, "account": ""},
@@ -182,6 +183,9 @@ def validate(cfg: dict[str, Any]) -> list[str]:
     tester = cfg.get("device", {}).get("tester", "user")
     if tester not in TESTERS:
         problems.append(f"device.tester must be one of {', '.join(TESTERS)}")
+    minutes = cfg.get("device", {}).get("session_minutes", 30)
+    if not isinstance(minutes, int) or isinstance(minutes, bool) or not 1 <= minutes <= 120:
+        problems.append("device.session_minutes must be a whole number from 1 to 120")
     for size in SIZES:
         value = cfg.get("budget", {}).get(size)
         if value is not None and (not isinstance(value, int) or value <= 0):

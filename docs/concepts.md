@@ -17,6 +17,10 @@ provider can have a model per role and task size.
 | Implementer | Changes the code to follow the approved plan | Yes |
 | QA | Reviews the change against the plan, blind to your chat | No |
 
+When you ask for a [device test](device-testing.md), QA's providers and models also run
+the **tester**: it tries the finished change on a device and saves screenshots as proof.
+It edits no file either.
+
 Read-only roles are read-only because the CLI itself is started in a read-only mode, not
 because a prompt asks them nicely.
 
@@ -64,6 +68,8 @@ stateDiagram-v2
     qa --> qa_failed: FAIL
     qa_failed --> implementing: fix (max 2 rounds)
     qa --> review_ready: PASS or CONCERNS
+    review_ready --> device_test: you ask an agent to try it
+    device_test --> review_ready: the result, whatever it is
     review_ready --> change_requested: you want a change
     change_requested --> implementing
     review_ready --> closed: you close it
@@ -131,8 +137,8 @@ vendor than the Implementer whenever one is allowed. When it cannot, the report 
 When a task is ready, `mobile-harness task report` prints the **review pack**: what you
 asked, what changed, each acceptance criterion with its evidence (✓ verified,
 ⚠ unverified, ✗ failed), findings, waivers, tokens spent, and what to test on your
-device. You test the change, then decide: close, commit, push, ask for a change, or roll
-back.
+device. You test the change, or ask an agent to try it on a device and show you
+screenshots, then decide: close, commit, push, ask for a change, or roll back.
 
 ## Budgets, limits and fallback
 

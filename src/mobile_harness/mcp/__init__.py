@@ -338,8 +338,14 @@ def remove_all(root: Path) -> list[str]:
     return [change.rel for change in changes]
 
 
-def claude_agent_tools(root: Path, write: bool) -> list[str]:
-    """The MCP tools a Claude team agent may use without asking (--allowedTools)."""
+DEVICE_TESTER = "agent-device"  # the server the device tester works through
+
+
+def claude_agent_tools(root: Path, write: bool, *, device: bool = False) -> list[str]:
+    """The MCP tools a Claude team agent may use without asking (--allowedTools).
+
+    `device`: the device tester also gets agent-device's device tools. The guard still
+    checks each call: they go through only while its device test runs."""
     from ..guard.mcp_rules import agent_tools
 
     tools: list[str] = []
@@ -348,7 +354,21 @@ def claude_agent_tools(root: Path, write: bool) -> list[str]:
         # Trackers stay with the Lead: it reads the ticket and gives the team its text.
         if server is not None and not server.tracker:
             tools += agent_tools(server, write, name)
+            if device and server.name == DEVICE_TESTER:
+                tools += [f"mcp__{name}__{tool}" for tool in sorted(server.device_tools)]
     return tools
+
+
+def device_test_clis(root: Path) -> list[str]:
+    """The agent CLIs that have agent-device in this project's MCP config."""
+    return [
+        cli
+        for cli in FILES
+        if any(
+            (s := find(name)) is not None and s.name == DEVICE_TESTER
+            for name in servers_in(root, cli)
+        )
+    ]
 
 
 def rules_note(root: Path) -> str:
@@ -358,7 +378,8 @@ def rules_note(root: Path) -> str:
         return ""
     return (
         f"\nMCP servers for this project: {', '.join(names)}. Tools that use a simulator or "
-        "a device ask the user first: use them only when the user asks for a device test.\n"
+        "a device ask the user first. To try a task's change on a device, run a device test "
+        "(`mobile-harness task device-test`) instead of using them yourself.\n"
     )
 
 

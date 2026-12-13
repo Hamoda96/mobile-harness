@@ -19,14 +19,15 @@ through it first. It answers **allow**, **ask** or **deny**.
 | `git commit`, `git push`, `git reset --hard`, `git clean` | ask or deny |
 | `fastlane supply`, `eas submit`, `firebase deploy`, `gradle publish` | ask |
 | A new dependency (`npm install x`, `pod install` of a new pod) | ask |
-| `adb`, `simctl`, `maestro` (a device or simulator) | ask |
+| `adb`, `simctl`, `maestro`, `agent-device` (a device or simulator) | ask |
+| A tap or a screenshot by the tester agent in a device test you asked for | allow |
 | `sudo`, reading the keychain, printing the whole environment | deny |
 | `mobile-harness approve`, `mobile-harness setup` by an agent | deny |
 | `mobile-harness task push`, `task close --commit`, `task waive` by the Lead | ask |
 | An MCP tool that sends, deletes, publishes or pushes | ask |
 
-Team agents (Planner, Implementer, QA) cannot run `mobile-harness` at all, and cannot
-read the task files of the role that reviews them.
+Team agents (Planner, Implementer, QA, and the device tester) cannot run
+`mobile-harness` at all, and cannot read the task files of the role that reviews them.
 
 ### How "ask" reaches you
 
@@ -108,6 +109,16 @@ simulator ask you first, the Planner and QA may only use tools that read, and to
 create, change, delete or send things elsewhere (a ticket, a message, a deploy) ask you.
 A tool that writes a file gets the same checks as an agent's own edits. Agents cannot
 change the CLIs' MCP configs. See [mcp.md](mcp.md).
+
+## Device tests use a device you lent them
+
+An agent uses a device only in a device test: you asked for it, or chose agent testing in
+setup. For that test, only its tester agent's device tools stop asking, and only until it
+ends (30 minutes at most). Its files must go to the test's evidence folder, and removing
+an app, wiping data, installing anything or reaching a device cloud are refused. The
+harness checks the screenshots and videos itself before it believes the tester, and an
+agent counts as having tested a change only after such a test passed on that exact
+change. See [device-testing.md](device-testing.md).
 
 ## Tickets are data, and changes to them ask
 

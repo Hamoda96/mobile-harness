@@ -34,6 +34,7 @@ flowchart TB
 | `core/approvals.py` | One-time approvals: request, grant, consume. |
 | `core/ledger.py` | Every agent run with its tokens, cost and duration. |
 | `core/report.py` | Questions, plans and the review pack, as text. |
+| `core/device_session.py`, `core/evidence.py` | A device test's permission for its tester agent, and the core's own check of its screenshots and videos. |
 | `providers/` | One adapter per CLI: the command, the output parser, error classification, fallback and cooldowns, the models each CLI offers, and the agy quota check. |
 | `guard/` | The policy (allow, ask, deny), the shell command parser, what each MCP tool does (`mcp_rules.py`), and the hook protocol of each CLI. |
 | `detectors/` | Diff-based checks that cost no tokens. |
@@ -67,8 +68,10 @@ Per project, in `.mobile-harness/` (hidden from git through `.git/info/exclude`)
   account.json          the GitHub account in use, and the git settings it replaced
   backups/              each config file as it was before an MCP or account change
   debug/                daily debug log (secrets removed), kept 14 days
-  runs/<task>/<role>-N/ working files of each agent call
-  tasks/active/<task>/  the open task: task.json, request.md, plan.json, qa.json, ...
+  runs/<task>/<role>-N/ working files of each agent call (a tester's evidence/ too)
+  device-session.json   only while an agent's device test runs
+  tasks/active/<task>/  the open task: task.json, request.md, plan.json, qa.json,
+                        device-test.json, evidence/ ...
   tasks/done/<task>/    finished tasks (removed after a push)
 ```
 
@@ -79,7 +82,7 @@ Per machine, in `~/.mobile-harness/` (or `$MOBILE_HARNESS_HOME`):
   config.toml           global settings
   state/providers.json  which providers are resting, and until when
   state/models.json     the models each CLI offered, asked again after a week
-  state/locks/          the build lock shared by all projects
+  state/locks/          the build lock and the device locks, shared by all projects
 ```
 
 ## Running the team in the background

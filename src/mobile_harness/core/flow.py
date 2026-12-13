@@ -34,19 +34,19 @@ from ..platforms.detect import detect
 from ..platforms.ios import checks as ios_checks
 from ..platforms.ios import device as ios_device
 from ..platforms.ios import project as ios_project
-from ..platforms.results import CheckResult, Crash, SmokeResult
+from ..platforms.results import CheckResult, Crash, DeviceTarget, Installed, SmokeResult
 from ..providers import REGISTRY
 from ..providers import models as provider_models
 from ..providers.base import AgentCall, Provider
-from ..providers.fallback import Health
+from ..providers.fallback import Health, settings_role
 from ..providers.runner import RoleOutcome, model_for, run_role
 from ..providers.schemas import ROLE_SCHEMAS
 from ..redact import redact
 from ..rules.generator import render
 from ..sources import short_list
-from . import report, snapshot
+from . import device_session, evidence, report, snapshot
 from .ledger import Ledger
-from .locks import pid_alive
+from .locks import LockBusy, file_lock, pid_alive
 from .tasks import (
     TERMINAL,
     TRANSITIONS,
@@ -59,10 +59,13 @@ from .tasks import (
     TaskStore,
     TaskType,
     escalate,
+    now_iso,
 )
 
 MAX_DIFF_CHARS = 120_000
-WORKING_STATES = frozenset({State.IMPLEMENTING, State.CHECKING, State.QA, State.QA_FAILED})
+WORKING_STATES = frozenset(
+    {State.IMPLEMENTING, State.CHECKING, State.QA, State.QA_FAILED, State.DEVICE_TEST}
+)
 CONTINUE_NOTE = "Continue the plan: check what is already done, then finish the rest."
 EDITS_STOP = "files changed outside the team since its last step"
 # Re-read at each point where the Lead talks to the user, so the rules stay in view
@@ -153,6 +156,8 @@ class Harness:
         before = task.state
         self.store.move(task, target, self.limits, tree=tree, note=note)
         self.log.event("transition", task=task.id, frm=str(before), to=str(target), note=note)
+        if before == State.DEVICE_TEST and target != State.DEVICE_TEST:
+            device_session.end(self.root)  # a device session lives only in its device test
         if target == State.REVIEW_READY:
             self.start_crash_capture(task)
 
@@ -231,6 +236,12 @@ class Harness:
         extra = sum(int(d.get("tokens", 0)) for d in task.decisions if d["what"] == "budget")
         return budget + extra - self.ledger.total(task.id).billable_tokens
 
+    def work_dir(self, task: Task, role: str) -> Path:
+        """The private folder for a role's next run (its files, a tester's evidence)."""
+        runs = self.paths.dir / "runs" / task.id
+        number = len(list(runs.glob(f"{role}-*"))) + 1 if runs.exists() else 1
+        return runs / f"{role}-{number}"
+
     def run_agent(
         self,
         task: Task,
@@ -239,12 +250,17 @@ class Harness:
         *,
         write: bool = False,
         author_vendor: str | None = None,
+        work: Path | None = None,
+        timeout_s: float | None = None,
+        only: frozenset[str] | None = None,
+        only_why: str = "",
     ) -> RoleOutcome:
-        runs = self.paths.dir / "runs" / task.id
-        number = len(list(runs.glob(f"{role}-*"))) + 1 if runs.exists() else 1
-        work = runs / f"{role}-{number}"
-        previous = task.agents.get(role, {})
-        chosen = task.models.get(role) or {}
+        work = work or self.work_dir(task, role)
+        tester = role == device_session.ROLE
+        # A device test starts fresh each time: what it saw before must not color it.
+        previous = {} if tester else task.agents.get(role, {})
+        chosen = task.models.get(settings_role(role)) or {}
+        limit = float(self.cfg.get("limits", {}).get("agent_timeout_min", 30)) * 60
 
         def make_call(provider: str) -> AgentCall:
             model = chosen.get("model") if chosen.get("provider") == provider else None
@@ -257,9 +273,9 @@ class Harness:
                 model=model or model_for(self.cfg, provider, role, str(task.size)),
                 schema=ROLE_SCHEMAS[role],
                 resume=previous.get("session") if previous.get("provider") == provider else None,
-                timeout_s=float(self.cfg.get("limits", {}).get("agent_timeout_min", 30)) * 60,
+                timeout_s=timeout_s or limit,
                 env={"MOBILE_HARNESS_ROLE": role, "MOBILE_HARNESS_TASK": task.id},
-                allowed_tools=tuple(mcp.claude_agent_tools(self.root, write))
+                allowed_tools=tuple(mcp.claude_agent_tools(self.root, write, device=tester))
                 if provider == "claude"
                 else (),
             )
@@ -275,6 +291,8 @@ class Harness:
             task_id=task.id,
             author_vendor=author_vendor,
             prefer=chosen.get("provider"),
+            only=only,
+            only_why=only_why or "cannot do this step",
         )
         if outcome.result is not None and outcome.result.ok:
             task.agents[role] = {
@@ -832,6 +850,333 @@ def qa_step(h: Harness) -> StepResult:
     return StepResult(verdict != "FAIL", "\n".join(lines), str(task.state), data)
 
 
+# ---- device test ---------------------------------------------------------------------------
+
+NOT_SET_UP = "agent-device is not set up for it"
+DEVICE_TEST_PLATFORMS = ("android", "ios")
+
+
+@dataclass
+class DeviceJob:
+    """One platform's part of a device test: the target, and how to install the build,
+    read the device's clock and find the app's crashes. Zero tokens."""
+
+    target: DeviceTarget
+    install: Any  # () -> Installed
+    clock: Any  # () -> float
+    crashes: Any  # (since, Installed) -> list[Crash]
+
+
+def device_test_platforms(h: Harness) -> list[str]:
+    """The platforms whose app the harness can build and install for a device test."""
+    found = []
+    platforms = set(h.platforms())
+    if platforms & {"android", "kmp"} and android_project.load(h.root) is not None:
+        found.append("android")
+    if platforms & {"ios", "kmp"} and ios_project.load(h.root) is not None:
+        found.append("ios")
+    return found
+
+
+def device_job(h: Harness, platform: str) -> tuple[DeviceJob | None, str]:
+    """Choose the device for the platform's app, or say why there is none."""
+    timeout = float(h.cfg.get("limits", {}).get("build_timeout_min", 20)) * 60
+    if platform == "android":
+        project = android_project.load(h.root)
+        if project is None:
+            return None, "this project has no Android app"
+        target, why = android_device.choose_target(h.root, project, h.cfg)
+        if target is None:
+            return None, why
+        android = target
+        return DeviceJob(
+            android,
+            lambda: android_device.install_app(h.root, project, h.cfg, android, timeout_s=timeout),
+            lambda: android_device.clock(h.root, android.ident),
+            lambda since, app: android_device.crashes_during(
+                h.root, android.ident, since, app.app_id
+            ),
+        ), ""
+    plan = ios_device.device_plan(h.root, h.cfg)
+    if plan is None or not plan.scheme:
+        return None, "this project has no iOS app scheme (set ios.scheme)"
+    target, app_target, why = ios_device.choose_target(h.root, h.cfg, plan.scheme)
+    if target is None or app_target is None:
+        return None, why
+    ios = target
+    return DeviceJob(
+        ios,
+        lambda: ios_device.install_app(h.root, plan, ios, app_target, timeout_s=timeout),
+        time.time,
+        lambda since, app: ios_device.mac_crashes(since, app.app_id, app.process),
+    ), ""
+
+
+def device_test_due(h: Harness, task: Task) -> bool:
+    """Setup chose agent testing, and this version of the change was not tried yet."""
+    if task.state != State.REVIEW_READY or task.type in (TaskType.REVIEW, TaskType.QUESTION):
+        return False
+    if h.cfg.get("device", {}).get("tester") != "agent":
+        return False
+    kinds = [r["kind"] for r in task.receipts]
+    if "checks" not in kinds:
+        return False
+    last_checks = len(kinds) - 1 - kinds[::-1].index("checks")
+    return "device" not in kinds[last_checks:]
+
+
+def request_device_test(h: Harness, note: str = "", platform: str = "") -> StepResult:
+    """The user asked an agent to try the finished change on a device."""
+    task = h.store.require_active()
+    if task.type in (TaskType.REVIEW, TaskType.QUESTION):
+        return StepResult(
+            False, f"A {task.type} task has no app change to try on a device.", str(task.state)
+        )
+    if task.state != State.REVIEW_READY:
+        return StepResult(
+            False,
+            f"Task {task.id} is {task.state}. A device test runs on a finished change, when "
+            "the task is ready for review.",
+            str(task.state),
+        )
+    if platform and platform not in DEVICE_TEST_PLATFORMS:
+        return StepResult(False, "--platform must be android or ios.", str(task.state))
+    note = note.strip()[:2000]
+    task.device_request = {"why": "asked", "note": note, "platform": platform, "at": now_iso()}
+    task.record_decision("device_test_request", note=note[:500], platform=platform)
+    h.move(task, State.DEVICE_TEST, note="the user asked an agent to try it on a device")
+    return StepResult(
+        True,
+        f"An agent will try task {task.id} on a device. Next: mobile-harness task run --background",
+        str(task.state),
+    )
+
+
+def stop_device_test(h: Harness) -> StepResult:
+    """Stop a device test that runs or was left halfway; the task is ready for review."""
+    task = h.store.require_active()
+    if task.state != State.DEVICE_TEST:
+        return StepResult(False, "No device test is running.", str(task.state))
+    stop_runner(h, task)
+    device_session.end(h.root)
+    task = h.store.require_active()  # the runner may have finished in the meantime
+    if task.state != State.DEVICE_TEST:
+        return StepResult(True, "The device test had already finished.", str(task.state))
+    tree = snapshot.write_tree(h.root)
+    why = (task.device_request or {}).get("why", "asked")
+    task.add_receipt("device", tree, "STOPPED", why=why)
+    h.save_json(
+        task, "device-test.json", {"status": "STOPPED", "why": why, "reasons": [], "tree": tree}
+    )
+    h.store.save(task)
+    h.move(task, State.REVIEW_READY, note="the user stopped the device test")
+    return StepResult(True, f"Stopped the device test of task {task.id}.", str(task.state))
+
+
+def _tester_prompt(
+    h: Harness,
+    task: Task,
+    job: DeviceJob,
+    installed: Installed,
+    folder: Path,
+    minutes: int,
+    tree: str,
+) -> str:
+    plan = h.load_json(task, "plan.json") or {}
+    criteria = set(evidence.device_criteria(plan))
+    acceptance = [
+        f"AC{a['id']}. {a['text']}"
+        + (" (show it on the device)" if a["id"] in criteria else f" (proof: {a['evidence']})")
+        for a in plan.get("acceptance", [])
+    ]
+    note = (task.device_request or {}).get("note", "")
+    rtl = evidence.rtl_locale(h.cfg)
+    language = f", and in {rtl} (right to left)" if rtl else ""
+    stat = snapshot.diff_stat(h.root, task.base_tree or snapshot.EMPTY_TREE, tree).strip()
+    lines = stat.splitlines()
+    if len(lines) > 60:
+        stat = "\n".join([*lines[:59], f"... and {len(lines) - 59} more lines", lines[-1]])
+    return render(
+        "tester",
+        platform=job.target.platform,
+        device=job.target.label,
+        id_key="serial" if job.target.platform == "android" else "udid",
+        device_id=job.target.ident,
+        session=f"mobile-harness-{task.id.split('-', 1)[0]}",
+        app_id=installed.app_id,
+        minutes=minutes,
+        you_asked="\n".join(f"- {x}" for x in plan.get("you_asked", [])) or task.request,
+        acceptance="\n".join(acceptance)
+        or "No written criteria: check that what the user asked works on the device.",
+        note=f"\nThe user's words for this device test: {note}\n" if note else "",
+        changed=stat or "(no file changes)",
+        evidence=str(folder),
+        example=str(folder / "settings-dark-mode.png"),
+        profiles="If the change touches what the user sees, also check the changed screen "
+        f"in dark mode and with a large text size{language}, one screenshot each, when the "
+        "device supports it.",
+    )
+
+
+def device_test_step(h: Harness) -> StepResult:
+    """Install the change on a device, let the tester agent try it, and check its proof.
+    Whatever happens, the task goes back to review with the result: the user decides."""
+    task = h.store.require_active()
+    if task.state != State.DEVICE_TEST:
+        return StepResult(False, f"Task {task.id} is {task.state}; no device test waits.")
+    tree = snapshot.write_tree(h.root)
+    request = task.device_request or {"why": "setting", "note": "", "platform": ""}
+    round_number = sum(1 for r in task.receipts if r["kind"] == "device") + 1
+
+    def finish(status: str, message: str, data: dict[str, Any] | None = None) -> StepResult:
+        device_session.end(h.root)
+        details = {"round": round_number, "why": request.get("why", "asked"), **(data or {})}
+        details.setdefault("reasons", [] if status == "PASS" else [message])
+        details.setdefault("tree", tree)
+        task.add_receipt(
+            "device",
+            tree,
+            status,
+            **{k: details[k] for k in ("round", "why", "device", "provider") if k in details},
+        )
+        h.save_json(task, f"device-test-{round_number}.json", {"status": status, **details})
+        h.save_json(task, "device-test.json", {"status": status, **details})
+        h.store.save(task)
+        h.log.event("device_test", task=task.id, status=status, device=details.get("device"))
+        h.move(task, State.REVIEW_READY, note=f"device test: {status}")
+        return StepResult(status == "PASS", message, str(task.state), details)
+
+    try:
+        return _device_test(h, task, tree, request, round_number, finish)
+    except Exception as exc:  # a bug must not leave the device session or the task open
+        h.log.event("error", task=task.id, error=repr(exc), trace=traceback.format_exc()[-4000:])
+        return finish(
+            "NOT_RUN",
+            f"The device test stopped on an unexpected error ({exc}). "
+            "`mobile-harness debug report` makes a report for the maintainers.",
+        )
+
+
+def _device_test(
+    h: Harness,
+    task: Task,
+    tree: str,
+    request: dict[str, Any],
+    round_number: int,
+    finish: Any,
+) -> StepResult:
+    not_run = "The device test did not run: "
+    if h.budget_left(task) <= 0:
+        return finish("NOT_RUN", not_run + BUDGET_MESSAGE)
+    clis = [cli for cli in mcp.device_test_clis(h.root) if cli in h.registry]
+    if not clis:
+        return finish(
+            "NOT_RUN",
+            not_run + "agent-device is not set up for the agents. If the user wants agent "
+            "device tests: mobile-harness mcp add agent-device",
+        )
+    platforms = device_test_platforms(h)
+    platform = request.get("platform") or (platforms[0] if platforms else "")
+    if not platforms:
+        return finish(
+            "NOT_RUN",
+            not_run + "this project has no Android or iOS app that the harness can build "
+            "(Flutter and React Native come in v0.3).",
+        )
+    if platform not in platforms:
+        return finish(
+            "NOT_RUN",
+            f"{not_run}this project has no {platform} app that the harness can build "
+            f"(it has: {', '.join(platforms)}).",
+        )
+    job, why = device_job(h, platform)
+    if job is None:
+        return finish("NOT_RUN", f"{not_run}{why}.", {"platform": platform})
+    target = job.target
+    device = f"{target.label} ({target.ident})"
+    base = {"platform": platform, "device": device, "note": request.get("note", "")}
+    minutes = max(1, int(h.cfg.get("device", {}).get("session_minutes", 30)))
+    try:
+        with file_lock(target.lock, f"device test for {h.root.name}", timeout_s=60, poll_s=2):
+            installed = job.install()
+            if not installed.ok:
+                return finish(
+                    "NOT_RUN", f"{not_run}the app was not installed: {installed.message}.", base
+                )
+            work = h.work_dir(task, device_session.ROLE)
+            folder = work / "evidence"
+            folder.mkdir(parents=True, exist_ok=True)
+            started = time.time()
+            since = job.clock()
+            prompt = _tester_prompt(h, task, job, installed, folder.resolve(), minutes, tree)
+            device_session.start(
+                h.root,
+                task.id,
+                minutes=minutes + 5,
+                device=device,
+                platform=platform,
+                why=str(request.get("why", "asked")),
+                evidence=folder,
+            )
+            author = task.agents.get("implementer", {}).get("provider")
+            try:
+                outcome = h.run_agent(
+                    task,
+                    device_session.ROLE,
+                    prompt,
+                    author_vendor=VENDOR.get(author or ""),
+                    work=work,
+                    timeout_s=minutes * 60,
+                    only=frozenset(clis),
+                    only_why=NOT_SET_UP,
+                )
+            finally:
+                device_session.end(h.root)
+            crashes = job.crashes(since, installed)
+    except LockBusy as busy:
+        holder = busy.holder.get("purpose") or "another job"
+        return finish("NOT_RUN", f"{not_run}{target.label} is busy ({holder}).", base)
+    if not outcome.ok or outcome.result is None:
+        return finish("NOT_RUN", f"{not_run}{outcome.explain()}", base)
+    data = outcome.result.data or {}
+    prefix = f"device-{round_number}"
+    kept, rejected = evidence.collect(
+        evidence.named_files(data),
+        folder.resolve(),
+        h.folder(task) / "evidence",
+        h.root,
+        prefix,
+        started,
+    )
+    criteria = evidence.device_criteria(h.load_json(task, "plan.json"))
+    crash_lines = [crash.short() for crash in crashes]
+    status, reasons = evidence.judge(data, criteria, kept, crash_lines)
+
+    def shown(files: list[str]) -> list[str]:
+        return [kept[name] for name in files if name in kept]
+
+    result = {
+        **base,
+        "provider": outcome.provider,
+        "summary": data.get("summary", ""),
+        "tester_status": data.get("status"),
+        "reasons": reasons,
+        "checks": [{**c, "evidence": shown(c.get("evidence", []))} for c in data.get("checks", [])],
+        "issues": [{**i, "evidence": shown(i.get("evidence", []))} for i in data.get("issues", [])],
+        "restored": bool(data.get("restored")),
+        "could_not": data.get("could_not", []),
+        "crashes": crash_lines,
+        "rejected": rejected,
+        "files": list(dict.fromkeys(kept.values())),
+        "tree": tree,
+    }
+    if status == "PASS":
+        task.verified_by = "both" if task.verified_by in ("user", "both") else "agent"
+        task.record_decision("device_test", by=task.verified_by, files=len(result["files"]))
+    message = report.device_test_text(result | {"status": status}, tree)
+    return finish(status, message, result)
+
+
 # ---- the whole pipeline -------------------------------------------------------------------
 
 
@@ -930,6 +1275,13 @@ def _pipeline_step(h: Harness, task: Task) -> StepResult | None:
             )
         qa = h.load_json(task, "qa.json") or {}
         return implement_step(h, _qa_fixes(qa) or ["QA failed; see qa.json"])
+    if state == State.DEVICE_TEST:
+        return device_test_step(h)
+    if state == State.REVIEW_READY and device_test_due(h, task):
+        # Setup chose agent testing: the user approved device tests once, there.
+        task.device_request = {"why": "setting", "note": "", "platform": "", "at": now_iso()}
+        h.move(task, State.DEVICE_TEST, note="device.tester is agent")
+        return device_test_step(h)
     return None
 
 
@@ -1058,7 +1410,8 @@ def start_background(h: Harness) -> StepResult:
         return StepResult(
             True, "The team is already working. Next: mobile-harness task status --wait 480"
         )
-    if task.state in (State.AWAITING_ANSWERS, State.PLAN_READY, State.REVIEW_READY):
+    waiting = (State.AWAITING_ANSWERS, State.PLAN_READY, State.REVIEW_READY)
+    if task.state in waiting and not device_test_due(h, task):
         return StepResult(False, next_hint(task, working=False), str(task.state))
     log_path = h.folder(task) / "runner.log"
     token = secrets.token_hex(8)
@@ -1327,6 +1680,7 @@ def review_report(h: Harness) -> StepResult:
         current_tree=tree,
         commit_message=commit_message,
         crashes=h.captured_crashes(task) if task.state == State.REVIEW_READY else None,
+        device=h.load_json(task, "device-test.json"),
     )
     return StepResult(True, text, str(task.state))
 
@@ -1335,6 +1689,20 @@ def tested(h: Harness, by: str) -> StepResult:
     task = h.store.require_active()
     if by not in VERIFIED_BY:
         return StepResult(False, f"--by must be one of: {', '.join(VERIFIED_BY)}")
+    if by in ("agent", "both"):
+        device = task.latest_receipt("device")
+        if (
+            device is None
+            or device["status"] != "PASS"
+            or device["tree"] != snapshot.write_tree(h.root)
+        ):
+            return StepResult(
+                False,
+                "No agent device test passed on this exact change, so an agent did not test "
+                "it. If the user asks an agent to try it: mobile-harness task device-test "
+                "--note -. Otherwise record who really tested it.",
+                str(task.state),
+            )
     task.verified_by = by
     task.record_decision("device_test", by=by)
     h.store.save(task)
@@ -1373,6 +1741,7 @@ def request_change(h: Harness, text: str) -> StepResult:
     entry = f"Change the user asked for after review:\n{text.strip()}\n\n"
     (h.folder(task) / "answers.md").write_text(previous + entry, encoding="utf-8")
     task.record_decision("change_request", text=text.strip()[:500])
+    task.verified_by = None  # the change will be different: it needs a new test
     h.move(task, State.CHANGE_REQUESTED)
     return StepResult(True, "Saved. Next: mobile-harness task run --background", str(task.state))
 

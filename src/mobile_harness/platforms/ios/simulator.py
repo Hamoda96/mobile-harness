@@ -74,5 +74,7 @@ def choose(simulators: list[Simulator], wanted: str = "") -> Simulator | None:
     return min(same, key=lambda s: (len(s.name), s.name))
 
 
-def destination(simulator: Simulator) -> str:
-    return f"platform=iOS Simulator,id={simulator.udid}"
+def destination(simulator: Simulator | str) -> str:
+    """xcodebuild's -destination for a simulator (or its UDID)."""
+    udid = simulator if isinstance(simulator, str) else simulator.udid
+    return f"platform=iOS Simulator,id={udid}"

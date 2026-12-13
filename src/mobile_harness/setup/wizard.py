@@ -201,7 +201,11 @@ def setup_global(p: Prompter) -> dict[str, Any]:
     _models(p, cfg, allowed)
 
     cfg["device"]["tester"] = p.choose(
-        "Who tests changes on a device by default?", list(TESTERS), cfg["device"]["tester"]
+        "Who tests a finished change on a device? (user: you; agent: an agent tries each "
+        "change through agent-device and shows screenshots; both: you, and an agent when "
+        "you ask; checks_only: nobody)",
+        list(TESTERS),
+        cfg["device"]["tester"],
     )
     cfg["git"]["allow_commit"] = p.confirm(
         "May the harness commit a finished task after you approve it?",

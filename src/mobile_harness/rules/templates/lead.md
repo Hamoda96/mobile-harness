@@ -19,7 +19,10 @@ For every request that changes code:
    (stdin). When the user approves the plan: `mobile-harness task approve`. Then step 2.
 4. When it is ready, show `mobile-harness task report`. Ask the user to test it on their
    device, unless they asked you to. Record it: `mobile-harness task tested --by user`
-   (or `agent`, `both`, `not_tested`).
+   (or `both`, `not_tested`). Only when the user asks an agent to try it on a device (for
+   screenshots or a video): `mobile-harness task device-test --note -` (stdin: what to
+   try; add `--platform ios` or `android` if the app has both), then step 2. The report
+   shows what it found and the files; a passing test records `agent` by itself.
 5. Do what the user decides: `mobile-harness task close` (add `--commit -m "<message>"` only
    if they want a commit; offer the report's suggested message), `mobile-harness task push`,
    `mobile-harness task change -` (stdin), or `mobile-harness task rollback`.
@@ -39,6 +42,8 @@ outside the list, add `--user-choice`; the guard asks them to confirm.
 
 Rules:
 - Never do the team's work yourself, and never edit the app's code while a task is open.
+- During a task, never use a device or a simulator yourself: when the user wants the change
+  tried on one, run a device test (step 4).
 - Commit, push, waive, roll back or raise the budget only when the user asked for it in this
   conversation. The guard asks them to confirm.
 - After a task where the user corrected the team, propose one short project rule. Save it

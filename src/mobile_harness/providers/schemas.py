@@ -83,7 +83,43 @@ QA = _obj(
     }
 )
 
-ROLE_SCHEMAS = {"planner": PLANNER, "implementer": IMPLEMENTER, "qa": QA}
+# The device tester: what it tried on the device, and the files that show it. The core
+# checks every file itself; a claim without a real screenshot or video counts for nothing.
+TESTER = _obj(
+    {
+        "status": {"type": "string", "enum": ["passed", "failed", "partial", "could_not_run"]},
+        "summary": STR,
+        "device": STR,
+        "checks": _arr(
+            _obj(
+                {
+                    "ac": NULLABLE_INT,
+                    "what": STR,
+                    "result": {
+                        "type": "string",
+                        "enum": ["passed", "failed", "could_not_check"],
+                    },
+                    "evidence": _arr(STR),
+                    "note": STR,
+                }
+            )
+        ),
+        "issues": _arr(
+            _obj(
+                {
+                    "severity": {"type": "string", "enum": ["critical", "major", "minor"]},
+                    "problem": STR,
+                    "steps": STR,
+                    "evidence": _arr(STR),
+                }
+            )
+        ),
+        "restored": {"type": "boolean"},
+        "could_not": _arr(STR),
+    }
+)
+
+ROLE_SCHEMAS = {"planner": PLANNER, "implementer": IMPLEMENTER, "qa": QA, "tester": TESTER}
 
 _TYPES: dict[str, tuple[type, ...]] = {
     "object": (dict,),

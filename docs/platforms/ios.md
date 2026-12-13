@@ -108,6 +108,14 @@ Two things to know:
   written.
 - Crashes on an iPhone are not read yet. Xcode shows them in the Devices window.
 
+## Agent device tests
+
+When you ask, an agent tries the change on a simulator through agent-device and brings
+back screenshots: see [device testing](../device-testing.md). mobile-harness builds the
+app for the simulator that `ios.simulator` names (or an iPhone on the newest iOS),
+installs it, and reads the app's crash reports from this Mac during the test. A physical
+iPhone is not used yet: it needs signing that only you can set up.
+
 ## iOS detectors
 
 Besides the general detectors (tests, secrets, privacy manifest, entitlements, Info.plist

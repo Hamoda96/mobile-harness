@@ -58,3 +58,23 @@ class SmokeResult:
     status: str  # PASS | FAIL | SKIPPED
     message: str
     crash: Crash | None = None
+
+
+@dataclass
+class DeviceTarget:
+    """The device or simulator a job uses, chosen before anything runs on it."""
+
+    platform: str  # android | ios
+    ident: str  # the adb serial, or the simulator's UDID
+    label: str  # as the user knows it: "Pixel 8", "iPhone 17 (iOS 26.0)"
+    lock: Any  # Path of the lock held while anything runs on it
+
+
+@dataclass
+class Installed:
+    """The current build, installed on a device (or why not)."""
+
+    ok: bool
+    message: str
+    app_id: str = ""  # the package name or bundle id
+    process: str = ""  # iOS: the app's executable, for its crash reports

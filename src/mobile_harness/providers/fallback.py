@@ -90,6 +90,15 @@ class Health:
         self._save(data)
 
 
+# Roles that use another role's settings (providers and models): the device tester is
+# the QA agent, working on a device instead of the code.
+SETTINGS_ROLE = {"tester": "qa"}
+
+
+def settings_role(role: str) -> str:
+    return SETTINGS_ROLE.get(role, role)
+
+
 def candidates(
     role: str,
     cfg: dict[str, Any],
@@ -99,14 +108,18 @@ def candidates(
     author_vendor: str | None = None,
     check_installed: bool = True,
     prefer: str | None = None,
+    only: frozenset[str] | None = None,
+    only_why: str = "cannot do this step",
 ) -> tuple[list[str], list[str]]:
     """Providers to try for `role`, in order, and plain-language notes on the ones skipped.
 
     `prefer` goes first if it can run. For review roles, providers from a different vendor
-    than the author come first, whatever was preferred.
+    than the author come first, whatever was preferred. `only`: the providers that can do
+    this job; `only_why` says why the others cannot (e.g. a tool not set up for them).
     """
     allowed = cfg.get("privacy", {}).get("allowed_providers", list(registry))
-    chain = list(cfg.get("roles", {}).get(role, {}).get("providers", list(registry)))
+    settings = cfg.get("roles", {}).get(settings_role(role), {})
+    chain = list(settings.get("providers", list(registry)))
     if prefer:
         chain = [prefer, *[name for name in chain if name != prefer]]
     order: list[str] = []
@@ -116,6 +129,8 @@ def candidates(
             notes.append(f"{name}: unknown provider")
         elif name not in allowed:
             notes.append(f"{name}: not allowed for this project")
+        elif only is not None and name not in only:
+            notes.append(f"{name}: {only_why}")
         elif check_installed and registry[name].executable() is None:
             notes.append(f"{name}: not installed")
         elif (until := health.cooling_until(name)) is not None:

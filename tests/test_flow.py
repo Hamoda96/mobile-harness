@@ -110,11 +110,19 @@ class Team:
         self.planner: list[dict[str, Any] | AgentResult] = []
         self.implementer: list[Callable[[Path], dict[str, Any]] | AgentResult] = []
         self.qa: list[dict[str, Any] | AgentResult] = []
+        self.tester: list[Callable[[Path], dict[str, Any]] | dict[str, Any] | AgentResult] = []
         self.calls: list[tuple[str, str]] = []
         self.models: list[tuple[str, str, str | None]] = []
-        self.prompts: dict[str, list[str]] = {"planner": [], "implementer": [], "qa": []}
+        self.prompts: dict[str, list[str]] = {
+            "planner": [],
+            "implementer": [],
+            "qa": [],
+            "tester": [],
+        }
+        self.agent_calls: list[AgentCall] = []
 
     def answer(self, provider: str, call: AgentCall) -> AgentResult:
+        self.agent_calls.append(call)
         self.calls.append((provider, call.role))
         self.models.append((provider, call.role, call.model))
         self.prompts[call.role].append(call.prompt)
@@ -830,7 +838,9 @@ class AndroidExtrasTests(FlowTestCase):
         h = self.harness()
         self.assertTrue(flow.tested(h, "user").message.endswith("No crashes while you tested."))
         self.assertIn("Smoke launch skipped", flow.review_report(h).message)
-        self.assertEqual(flow.tested(h, "agent").message, "Recorded: device test by agent.")
+        refused = flow.tested(h, "agent")
+        self.assertFalse(refused.ok, "an agent tested it only if its device test passed")
+        self.assertIn("No agent device test passed on this exact change", refused.message)
 
 
 class IosFlowTests(FlowTestCase):

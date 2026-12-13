@@ -11,7 +11,7 @@ from ..core.ledger import Ledger, Run
 from ..debuglog import DebugLog
 from .base import AgentCall, AgentResult, Provider
 from .errors import SWITCH_PROVIDER, ErrorKind
-from .fallback import Health, candidates
+from .fallback import Health, candidates, settings_role
 
 RETRY_FORMAT = (
     "Your previous answer did not match the required JSON format ({problems}). "
@@ -48,7 +48,7 @@ class RoleOutcome:
 
 
 def model_for(cfg: dict[str, Any], provider: str, role: str, size: str) -> str | None:
-    value = cfg.get("models", {}).get(provider, {}).get(role, {}).get(size, "")
+    value = cfg.get("models", {}).get(provider, {}).get(settings_role(role), {}).get(size, "")
     return value or None
 
 
@@ -64,14 +64,24 @@ def run_role(
     task_id: str | None,
     author_vendor: str | None = None,
     prefer: str | None = None,
+    only: frozenset[str] | None = None,
+    only_why: str = "cannot do this step",
 ) -> RoleOutcome:
     """Try the role's providers in order. Limits and outages move to the next provider;
     other failures stop, so they are reported instead of hidden.
 
     `prefer` puts one provider first (a model chosen for this task), within the rule that
-    a reviewer comes from another vendor than the author when one is available."""
+    a reviewer comes from another vendor than the author when one is available. `only`
+    limits the providers (see fallback.candidates)."""
     order, skipped = candidates(
-        role, cfg, registry, health, author_vendor=author_vendor, prefer=prefer
+        role,
+        cfg,
+        registry,
+        health,
+        author_vendor=author_vendor,
+        prefer=prefer,
+        only=only,
+        only_why=only_why,
     )
     outcome = RoleOutcome(result=None, skipped=skipped)
     for name in order:

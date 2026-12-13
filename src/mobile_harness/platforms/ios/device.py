@@ -23,9 +23,9 @@ from typing import Any
 from ... import proc
 from ...core.locks import LockBusy, file_lock, pid_alive
 from ...paths import global_state_dir
-from ..results import Crash, SmokeResult
+from ..results import Crash, DeviceTarget, Installed, SmokeResult
 from . import simulator
-from .checks import IosPlan, state_dir, xcodebuild_argv
+from .checks import IosPlan, plan_checks, state_dir, xcodebuild_argv
 from .project import IosProject, Target, load
 
 CRASH_TYPES = ("309", "109")  # .ips bug types of a crash (JSON and the older text form)
@@ -217,6 +217,67 @@ def _last_line(result: proc.Result) -> str:
     return lines[-1][:200] if lines else "no output"
 
 
+def simulator_lock(udid: str) -> Path:
+    """One job per simulator, across projects: smoke launches and device tests."""
+    safe_udid = re.sub(r"[^\w.-]", "_", udid)
+    return global_state_dir() / "locks" / f"simulator-{safe_udid}.lock"
+
+
+def choose_target(
+    root: Path, cfg: dict[str, Any], scheme: str
+) -> tuple[DeviceTarget | None, Target | None, str]:
+    """The simulator to use and the app the scheme runs, or why there is none."""
+    if not simulator.on_mac():
+        return None, None, "iOS needs a Mac"
+    project = load(root)
+    target = app_target(project, scheme) if project is not None and scheme else None
+    if target is None:
+        return None, None, "the scheme has no app to open"
+    chosen = simulator.choose(simulator.available(), str(cfg.get("ios", {}).get("simulator") or ""))
+    if chosen is None:
+        return None, None, "no iOS simulator is available"
+    device = DeviceTarget("ios", chosen.udid, chosen.label, simulator_lock(chosen.udid))
+    return device, target, ""
+
+
+def install_app(
+    root: Path,
+    plan: IosPlan,
+    target: DeviceTarget,
+    app_target_: Target,
+    *,
+    timeout_s: float,
+    wait_for_lock_s: float = 30 * 60,
+) -> Installed:
+    """Build the app for the simulator, start it and install the app. Hold the
+    simulator's lock; the build waits for the Xcode build lock itself."""
+    folder = state_dir(root)
+    build_plan = IosPlan(scheme=plan.scheme, container=plan.container, build=True)
+    argv = xcodebuild_argv(
+        build_plan, simulator.destination(target.ident), folder, result_bundle=False
+    )
+    with file_lock(
+        global_state_dir() / "locks" / "build.lock",
+        f"Xcode build in {root.name}",
+        timeout_s=wait_for_lock_s,
+        poll_s=2,
+    ):
+        built = proc.run(argv, cwd=root, timeout=timeout_s)
+    if not built.ok:
+        return Installed(False, f"building the app failed ({_last_line(built)})")
+    app = built_app(folder, app_target_)
+    if app is None:
+        return Installed(False, "the built app was not found")
+    if not _simctl("bootstatus", target.ident, "-b", timeout=300).ok:
+        return Installed(False, f"{target.label} did not start")
+    installed = _simctl("install", target.ident, str(app.path), timeout=300)
+    if not installed.ok:
+        return Installed(False, f"could not install the app ({_last_line(installed)})")
+    return Installed(
+        True, f"Installed {app.bundle_id} on {target.label}.", app.bundle_id, app.executable
+    )
+
+
 def smoke_launch(
     root: Path,
     plan: IosPlan,
@@ -226,76 +287,61 @@ def smoke_launch(
     wait_for_lock_s: float = 30 * 60,
 ) -> SmokeResult:
     """Build the app for the simulator, install it, open it, wait, look for a crash."""
-    if not simulator.on_mac():
-        return SmokeResult("SKIPPED", "Smoke launch skipped: iOS needs a Mac.")
-    project = load(root)
-    target = app_target(project, plan.scheme) if project is not None and plan.scheme else None
-    if target is None:
-        return SmokeResult("SKIPPED", "Smoke launch skipped: the scheme has no app to open.")
-    chosen = simulator.choose(simulator.available(), str(cfg.get("ios", {}).get("simulator") or ""))
-    if chosen is None:
-        return SmokeResult("SKIPPED", "Smoke launch skipped: no iOS simulator is available.")
+    target, app_target_, why = choose_target(root, cfg, plan.scheme)
+    if target is None or app_target_ is None:
+        return SmokeResult("SKIPPED", f"Smoke launch skipped: {why}.")
     seconds = float(cfg.get("device", {}).get("smoke_seconds", 8))
-    folder = state_dir(root)
-    build_plan = IosPlan(scheme=plan.scheme, container=plan.container, build=True)
-    argv = xcodebuild_argv(build_plan, simulator.destination(chosen), folder, result_bundle=False)
-    locks = global_state_dir() / "locks"
     try:
-        with file_lock(
-            locks / "build.lock",
-            f"Xcode build in {root.name}",
-            timeout_s=wait_for_lock_s,
-            poll_s=2,
-        ):
-            built = proc.run(argv, cwd=root, timeout=timeout_s)
-        if not built.ok:
-            return SmokeResult(
-                "SKIPPED", f"Smoke launch skipped: building the app failed ({_last_line(built)})."
+        with file_lock(target.lock, f"smoke launch for {root.name}", timeout_s=60, poll_s=2):
+            installed = install_app(
+                root,
+                plan,
+                target,
+                app_target_,
+                timeout_s=timeout_s,
+                wait_for_lock_s=wait_for_lock_s,
             )
-        app = built_app(folder, target)
-        if app is None:
-            return SmokeResult("SKIPPED", "Smoke launch skipped: the built app was not found.")
-        safe_udid = re.sub(r"[^\w.-]", "_", chosen.udid)
-        lock = locks / f"simulator-{safe_udid}.lock"
-        with file_lock(lock, f"smoke launch for {root.name}", timeout_s=60, poll_s=2):
-            if not _simctl("bootstatus", chosen.udid, "-b", timeout=300).ok:
-                return SmokeResult(
-                    "SKIPPED", f"Smoke launch skipped: {chosen.label} did not start."
-                )
-            installed = _simctl("install", chosen.udid, str(app.path), timeout=300)
             if not installed.ok:
-                return SmokeResult(
-                    "SKIPPED",
-                    f"Smoke launch skipped: could not install the app ({_last_line(installed)}).",
-                )
-            _simctl("terminate", chosen.udid, app.bundle_id, timeout=60)
+                return SmokeResult("SKIPPED", f"Smoke launch skipped: {installed.message}.")
+            bundle_id, executable = installed.app_id, installed.process
+            _simctl("terminate", target.ident, bundle_id, timeout=60)
             since = time.time()
-            opened = _simctl("launch", chosen.udid, app.bundle_id, timeout=120)
+            opened = _simctl("launch", target.ident, bundle_id, timeout=120)
             if not opened.ok:
-                return SmokeResult(
-                    "SKIPPED", f"Smoke launch skipped: could not open {app.bundle_id}."
-                )
+                return SmokeResult("SKIPPED", f"Smoke launch skipped: could not open {bundle_id}.")
             match = LAUNCHED.search(opened.stdout.strip())
             pid = int(match.group(1)) if match else 0
             time.sleep(seconds)
             alive = pid_alive(pid) if pid else True
-            crashes = mac_crashes(since, app.bundle_id, app.executable)
+            crashes = mac_crashes(since, bundle_id, executable)
             for _ in range(10):  # a crash report is written a moment after the crash
                 if crashes or alive:
                     break
                 time.sleep(1)
-                crashes = mac_crashes(since, app.bundle_id, app.executable)
+                crashes = mac_crashes(since, bundle_id, executable)
     except LockBusy:
         return SmokeResult("SKIPPED", "Smoke launch skipped: the simulator or Xcode is busy.")
     if crashes:
         crash = crashes[0]
         return SmokeResult(
-            "FAIL", f"The app crashed on launch on {chosen.label}: {crash.short()}", crash
+            "FAIL", f"The app crashed on launch on {target.label}: {crash.short()}", crash
         )
     note = "" if alive else " It was not running at the end (it may close itself)."
     return SmokeResult(
-        "PASS", f"The app opened on {chosen.label} and ran {seconds:g} s without a crash.{note}"
+        "PASS", f"The app opened on {target.label} and ran {seconds:g} s without a crash.{note}"
     )
+
+
+def device_plan(root: Path, cfg: dict[str, Any]) -> IosPlan | None:
+    """The scheme and project to build the app from, for a device test."""
+    project = load(root)
+    if project is None:
+        return None
+    plan = plan_checks(
+        project, [], str(cfg.get("ios", {}).get("scheme") or ""), tests=False, lint=False
+    )
+    plan.build = True
+    return plan
 
 
 # ---- crash capture -------------------------------------------------------------------------
