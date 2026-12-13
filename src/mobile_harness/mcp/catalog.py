@@ -25,7 +25,7 @@ class Server:
     env: tuple[tuple[str, str], ...] = ()
     url: str = ""  # ...or a remote one
     headers: tuple[tuple[str, str], ...] = ()  # sent to a remote server
-    needs: tuple[str, ...] = ()  # mac, node, xcode
+    needs: tuple[str, ...] = ()  # mac, node, xcode, dart, maestro
     notes: str = ""
     aliases: tuple[str, ...] = ()  # other names people give it
     codex: tuple[tuple[str, Any], ...] = ()  # extra Codex settings (timeouts)
@@ -208,6 +208,83 @@ SERVERS: tuple[Server, ...] = (
         },
     ),
     Server(
+        "dart",
+        "Dart and Flutter MCP",
+        "the Dart analyzer, formatter, tests and pub.dev search for agents; with your OK it "
+        "also runs the app, hot reloads it and reads its widget tree and errors",
+        "the Dart team",
+        "https://github.com/dart-lang/ai/tree/main/pkgs/dart_mcp_server",
+        ("flutter",),
+        "core",
+        command="dart",
+        args=("mcp-server",),
+        env=(("DASH__SUPPRESS_ANALYTICS", "true"), ("FLUTTER_SUPPRESS_ANALYTICS", "true")),
+        needs=("dart",),
+        notes="Part of the Dart SDK (3.9 or newer), so its version is your SDK's. Analytics "
+        "off. Adding packages with its pub tool asks you first; running the app asks too.",
+        aliases=("dart-mcp", "dart_mcp", "dart-mcp-server"),
+        read_tools=frozenset(
+            {
+                "analyze_files",
+                "lsp",
+                "pub_dev_search",
+                "read_package_uris",
+                "rip_grep_packages",
+                "roots",
+            }
+        ),
+        agent_tools=frozenset(
+            {
+                "analyze_files",
+                "dart_fix",
+                "dart_format",
+                "lsp",
+                "pub_dev_search",
+                "read_package_uris",
+                "rip_grep_packages",
+                "roots",
+                "run_tests",
+            }
+        ),
+        device_tools=frozenset(
+            {
+                "dtd",
+                "flutter_driver_command",
+                "flutter_driver_user_journey_test",
+                "get_active_location",
+                "get_app_logs",
+                "get_runtime_errors",
+                "hot_reload",
+                "hot_restart",
+                "launch_app",
+                "list_devices",
+                "list_running_apps",
+                "stop_app",
+                "vm_service",
+                "widget_inspector",
+            }
+        ),
+        ask_tools={
+            "pub": "It adds, removes or upgrades packages: a new package needs your OK.",
+            "create_project": "It creates a new project.",
+        },
+    ),
+    Server(
+        "expo-mcp",
+        "Expo MCP",
+        "the Expo documentation, `npx expo install` with matching versions, and your EAS "
+        "builds and workflows",
+        "Expo",
+        "https://docs.expo.dev/eas/ai/mcp/",
+        ("react-native",),
+        "optional",
+        url="https://mcp.expo.dev/mcp",
+        notes="A remote server that needs an Expo account (OAuth sign-in from the agent CLI). "
+        "The agents' questions go to Expo. EAS builds and workflows may cost money on your "
+        "plan, so the guard asks before tools that start or change them.",
+        aliases=("expo",),
+    ),
+    Server(
         "kotlinlang",
         "Kotlin documentation",
         "searches and reads the official Kotlin documentation",
@@ -291,7 +368,7 @@ DEVICE_SERVERS: tuple[Server, ...] = (
         "and save screenshots and video as evidence, in a device test you approved",
         "Callstack, MIT",
         "https://github.com/callstack/agent-device",
-        ("android", "ios", "kmp"),  # Flutter and React Native with v0.3
+        ("android", "ios", "kmp", "flutter", "react-native"),
         "core",
         command="npx",
         args=("-y", "agent-device@0.22.4", "mcp"),
@@ -325,7 +402,7 @@ HARNESS = Server(
     "no agent ever sees the password",
     "mobile-harness",
     "https://github.com/Hamoda96/mobile-harness/blob/main/docs/device-testing.md",
-    ("android", "ios", "kmp"),
+    ("android", "ios", "kmp", "flutter", "react-native"),
     "optional",
     command="mobile-harness",
     args=("mcp", "serve"),
@@ -337,7 +414,34 @@ HARNESS = Server(
     device_tools=frozenset({"fill_test_account"}),
 )
 
-SERVERS += (*DEVICE_SERVERS, HARNESS)
+MAESTRO = Server(
+    "maestro",
+    "Maestro MCP",
+    "Maestro's own tools: run a flow on a device, look at the screen, and the flow syntax",
+    "mobile.dev, Apache-2.0",
+    "https://docs.maestro.dev/getting-started/maestro-mcp",
+    ("flutter", "react-native"),
+    "optional",
+    command="maestro",
+    args=("mcp",),
+    env=(("MAESTRO_CLI_NO_ANALYTICS", "1"), ("MAESTRO_DISABLE_UPDATE_CHECK", "true")),
+    needs=("maestro",),
+    notes="Uses your installed Maestro. The harness runs your .maestro/ flows itself; this "
+    "server is for writing new flows with an agent. Analytics and the update check are off; "
+    "Maestro Cloud tools ask first.",
+    read_tools=frozenset({"cheat_sheet", "list_devices"}),
+    agent_tools=frozenset({"cheat_sheet", "list_devices"}),
+    device_tools=frozenset({"inspect_screen", "run", "take_screenshot"}),
+    ask_tools={
+        "run_on_cloud": "It uploads the app to Maestro Cloud, a paid service.",
+        "list_cloud_devices": "It reads your Maestro Cloud account.",
+        "get_cloud_run_status": "It reads your Maestro Cloud account.",
+        "describe_cloud_run": "It reads your Maestro Cloud account.",
+        "open_maestro_viewer": "It opens Maestro's viewer in your browser.",
+    },
+)
+
+SERVERS += (*DEVICE_SERVERS, HARNESS, MAESTRO)
 
 # Ticket trackers: offered by `mobile-harness tickets` and project setup, for any platform.
 TRACKERS: tuple[Server, ...] = (

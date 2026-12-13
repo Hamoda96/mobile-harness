@@ -536,6 +536,13 @@ def missing_needs(server: Server) -> list[str]:
         problems.append("it needs Node.js (npx)")
     if "xcode" in server.needs and sys.platform == "darwin" and shutil.which("xcrun") is None:
         problems.append("it needs Xcode 26.3 or newer")
+    if "dart" in server.needs and shutil.which("dart") is None:
+        problems.append("it needs Dart 3.9 or newer (it comes with Flutter)")
+    if "maestro" in server.needs:
+        from ..platforms import maestro
+
+        if maestro.find() is None:
+            problems.append("it needs Maestro")
     return problems
 
 

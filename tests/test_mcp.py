@@ -320,6 +320,26 @@ class GuardTests(TempHomeTestCase):
         # Xcode edits a local file through its own API: the path rules decide, not a yes.
         self.assertEqual(self.verdict("mcp__xcode__XcodeUpdate", "implementer"), Verdict.ALLOW)
 
+    def test_dart_and_maestro_tools(self) -> None:
+        for tool in ("mcp__dart__run_tests", "mcp__dart__dart_format", "mcp__dart__analyze_files"):
+            self.assertEqual(self.verdict(tool, "implementer"), Verdict.ALLOW, tool)
+        self.assertEqual(self.verdict("mcp__dart__analyze_files", "qa"), Verdict.ALLOW)
+        self.assertEqual(self.verdict("mcp__dart__run_tests", "qa"), Verdict.DENY)
+        for tool in (
+            "mcp__dart__pub",  # a new package needs the user's OK
+            "mcp__dart__launch_app",
+            "mcp__dart__hot_reload",
+            "mcp__maestro__run",
+            "mcp__maestro__take_screenshot",
+            "mcp__maestro__run_on_cloud",
+        ):
+            self.assertEqual(self.verdict(tool, "implementer"), Verdict.ASK, tool)
+        self.assertEqual(self.verdict("mcp__maestro__cheat_sheet", "qa"), Verdict.ALLOW)
+        dart = catalog.find("dart")
+        assert dart is not None
+        self.assertEqual(dict(dart.env)["DASH__SUPPRESS_ANALYTICS"], "true")
+        self.assertEqual(dart.entry("claude")["args"], ["mcp-server"])
+
     def run_hook(self, event: dict, role: str = "lead") -> Verdict:
         policy = Policy(self.root, {}, role)
         return hook.decide(policy, hook.extract_actions(event), event).verdict
