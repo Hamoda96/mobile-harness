@@ -1,0 +1,115 @@
+diff --git a/__tests__/notes.test.ts b/__tests__/notes.test.ts
+index 9fe43ae..b852962 100644
+--- a/__tests__/notes.test.ts
++++ b/__tests__/notes.test.ts
+@@ -1,4 +1,4 @@
+-import { addNote, removeNote } from '../src/notes/notes';
++import { addNote, filterNotes, removeNote } from '../src/notes/notes';
+ 
+ test('adds a trimmed note and skips empty text', () => {
+   const one = addNote([], '  milk ', 1);
+@@ -10,3 +10,9 @@ test('removes a note by id', () => {
+   const notes = addNote(addNote([], 'a', 1), 'b', 2);
+   expect(removeNote(notes, '1').map(n => n.text)).toEqual(['b']);
+ });
++
++test('filters notes by text, ignoring case', () => {
++  const notes = addNote(addNote([], 'Buy Milk', 1), 'call mom', 2);
++  expect(filterNotes(notes, 'milk').map(n => n.text)).toEqual(['Buy Milk']);
++  expect(filterNotes(notes, '  ')).toBe(notes);
++});
+diff --git a/src/i18n/locales/ar.json b/src/i18n/locales/ar.json
+index 3d9ece2..7b2ff28 100644
+--- a/src/i18n/locales/ar.json
++++ b/src/i18n/locales/ar.json
+@@ -4,6 +4,8 @@
+     "placeholder": "اكتب ملاحظة",
+     "add": "إضافة",
+     "delete": "حذف",
++    "search": "ابحث في الملاحظات",
++    "noMatch": "لا توجد ملاحظات مطابقة",
+     "empty": "لا توجد ملاحظات بعد"
+   }
+ }
+diff --git a/src/i18n/locales/en.json b/src/i18n/locales/en.json
+index 92baa93..a6b0d41 100644
+--- a/src/i18n/locales/en.json
++++ b/src/i18n/locales/en.json
+@@ -4,6 +4,8 @@
+     "placeholder": "Write a note",
+     "add": "Add",
+     "delete": "Delete",
++    "search": "Search notes",
++    "noMatch": "No notes match",
+     "empty": "No notes yet"
+   }
+ }
+diff --git a/src/notes/notes.ts b/src/notes/notes.ts
+index de74eaf..91d98d2 100644
+--- a/src/notes/notes.ts
++++ b/src/notes/notes.ts
+@@ -20,3 +20,13 @@ export function removeNote(notes: Note[], id: string): Note[] {
+ export function sortNotes(notes: Note[]): Note[] {
+   return [...notes].sort((a, b) => a.createdAt - b.createdAt);
+ }
++
++/** The notes whose text has the query, ignoring case. An empty query keeps them all. */
++export function filterNotes(notes: Note[], query: string): Note[] {
++  const wanted = query.trim().toLowerCase();
++  const total = notes.length;
++  if (!wanted) {
++    return notes;
++  }
++  return notes.filter(note => note.text.toLowerCase().includes(wanted));
++}
+diff --git a/src/screens/NotesScreen.tsx b/src/screens/NotesScreen.tsx
+index 5e2cc24..d880bbd 100644
+--- a/src/screens/NotesScreen.tsx
++++ b/src/screens/NotesScreen.tsx
+@@ -8,11 +8,18 @@ import {
+   View,
+ } from 'react-native';
+ import { t } from '../i18n/t';
+-import { addNote, Note, removeNote, sortNotes } from '../notes/notes';
++import {
++  addNote,
++  filterNotes,
++  Note,
++  removeNote,
++  sortNotes,
++} from '../notes/notes';
+ 
+ export function NotesScreen() {
+   const [notes, setNotes] = useState<Note[]>([]);
+   const [draft, setDraft] = useState('');
++  const [query, setQuery] = useState('');
+ 
+   const add = () => {
+     setNotes(current => addNote(current, draft, Date.now()));
+@@ -31,10 +38,18 @@ export function NotesScreen() {
+         />
+         <Button title={t('notes.add')} onPress={add} />
+       </View>
++      <TextInput
++        style={styles.search}
++        value={query}
++        onChangeText={setQuery}
++        placeholder={t('notes.search')}
++      />
+       <FlatList
+-        data={sortNotes(notes)}
++        data={filterNotes(sortNotes(notes), query)}
+         keyExtractor={note => note.id}
+-        ListEmptyComponent={<Text>{t('notes.empty')}</Text>}
++        ListEmptyComponent={
++          <Text>{t(notes.length ? 'notes.noMatch' : 'notes.empty')}</Text>
++        }
+         renderItem={({ item }) => (
+           <View style={styles.row}>
+             <Text style={styles.note}>{item.text}</Text>
+@@ -55,4 +70,5 @@ const styles = StyleSheet.create({
+   row: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
+   input: { flex: 1, borderWidth: 1, borderRadius: 6, padding: 8 },
+   note: { flex: 1 },
++  search: { borderWidth: 1, borderRadius: 6, padding: 8, marginBottom: 8 },
+ });

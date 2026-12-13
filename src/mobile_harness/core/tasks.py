@@ -81,6 +81,8 @@ TRANSITIONS: dict[State, frozenset[State]] = {
 }
 
 QA_OK = frozenset({"PASS", "CONCERNS", "WAIVED"})
+# The parts an eval run can turn off, to measure what each one is worth.
+COMPONENTS = ("planner", "qa", "checks", "skills", "code_map")
 VERIFIED_BY = ("user", "agent", "both", "checks_only", "not_tested")
 
 
@@ -141,6 +143,9 @@ class Task:
     blocked_reason: str | None = None
     verified_by: str | None = None
     device_request: dict[str, Any] | None = None  # the device test asked for: why, note
+    # Parts of the team turned off for an eval run (eval.off), fixed when the task starts:
+    # planner, qa, checks, skills, code_map. Never set outside evals.
+    ablated: list[str] = field(default_factory=list)
 
     # ---- serialisation -------------------------------------------------------------
 
@@ -209,7 +214,7 @@ def check_transition(task: Task, target: State, limits: Limits, *, tree: str | N
             raise TaskError("Only a question can be closed without any work.")
         if target == State.QA and task.type != TaskType.REVIEW:
             raise TaskError("Only a review task starts with QA.")
-        if target == State.IMPLEMENTING and not small:
+        if target == State.IMPLEMENTING and not small and "planner" not in task.ablated:
             raise TaskError(f"A size {task.size} task needs an approved plan first.")
         if task.type in (TaskType.REVIEW, TaskType.QUESTION) and target in (
             State.PLANNING,
@@ -233,10 +238,12 @@ def check_transition(task: Task, target: State, limits: Limits, *, tree: str | N
             f"{limits.build_fix_attempts} fix attempts failed. Move the task to blocked "
             "and ask the user."
         )
-    if current == State.CHECKING and target == State.REVIEW_READY and not small:
+    no_qa = "qa" in task.ablated
+    if current == State.CHECKING and target == State.REVIEW_READY and not small and not no_qa:
         raise TaskError(f"A size {task.size} task needs QA before review.")
     if current == State.CHECKING and target in (State.QA, State.REVIEW_READY):
-        _check_receipt(task, "checks", tree, frozenset({"PASS"}))
+        skipped = frozenset({"SKIPPED"}) if "checks" in task.ablated else frozenset()
+        _check_receipt(task, "checks", tree, frozenset({"PASS"}) | skipped)
     if current == State.QA and target == State.REVIEW_READY:
         # A review-only task ends with its findings, whatever the verdict.
         allowed = QA_OK | {"FAIL"} if task.type == TaskType.REVIEW else QA_OK
@@ -256,6 +263,7 @@ def check_transition(task: Task, target: State, limits: Limits, *, tree: str | N
         and target == State.IMPLEMENTING
         and task.blocked_from in (State.CREATED, State.PLANNING)
         and not small
+        and "planner" not in task.ablated
     )
     if skipping_plan:
         raise TaskError(f"A size {task.size} task needs an approved plan first.")

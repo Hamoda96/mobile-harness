@@ -1,0 +1,9 @@
+{
+  "notes": {
+    "title": "Notes",
+    "placeholder": "Write a note",
+    "add": "Add",
+    "delete": "Delete",
+    "empty": "No notes yet"
+  }
+}

@@ -1009,6 +1009,91 @@ def cmd_flows(args: argparse.Namespace) -> int:
     return EXIT_OK if result.ok else EXIT_FAIL
 
 
+def cmd_metrics(args: argparse.Namespace) -> int:
+    """What finished tasks cost, and how often the work came back."""
+    from .core import metrics
+
+    h = flow.Harness.open()
+    items = metrics.load(h.paths.metrics)
+    if args.last:
+        items = items[-args.last :]
+    if args.json:
+        print(json.dumps({"tasks": items, "summary": metrics.summary(items)}, indent=2))
+    else:
+        print(metrics.text(items))
+    return EXIT_OK
+
+
+def cmd_eval(args: argparse.Namespace) -> int:
+    """Golden tasks on small fixture apps: the checks' catch rate, and the team's numbers."""
+    from datetime import datetime
+
+    from .evals import gates, runner, spec
+    from .evals import report as eval_report
+    from .setup.prompts import Prompter
+
+    try:
+        root = spec.find_root(Path.cwd(), args.dir)
+        if args.eval_action == "report":
+            sources = [Path(p) for p in args.files] or [root / "results"]
+            print(eval_report.markdown(eval_report.load(sources)))
+            return EXIT_OK
+        tasks = spec.load_all(root, args.task or None)
+    except spec.SpecError as exc:
+        print(str(exc))
+        return EXIT_FAIL
+    if args.eval_action == "list":
+        for task in tasks:
+            parts = [f"{len(task.verify)} checks"] if task.verify else []
+            if task.defects:
+                parts.append(f"{len(task.defects)} known bad changes")
+            print(f"{task.id} ({task.platform}, {task.type} {task.size}): {task.title}")
+            print(f"  {', '.join(parts)}")
+        print("Variants: " + ", ".join(f"{v.name} ({v.about})" for v in runner.VARIANTS.values()))
+        return EXIT_OK
+    if args.eval_action == "gates":
+        results = gates.run(tasks, keep=args.keep)
+        print()
+        print(gates.summary(results))
+        if args.json:
+            print(json.dumps([r.to_dict() for r in results], indent=2))
+        bad = any(r.outcome in (gates.MISSED, gates.FAILED) for r in results)
+        return EXIT_FAIL if bad else EXIT_OK
+    names = [n.strip() for n in args.variant.split(",") if n.strip()]
+    unknown = [n for n in names if n not in runner.VARIANTS]
+    if unknown:
+        print(f"Unknown variant: {', '.join(unknown)}. Known: {', '.join(runner.VARIANTS)}")
+        return EXIT_FAIL
+    variants = [runner.VARIANTS[n] for n in names]
+    global_cfg = config.load_global()
+    provider = args.provider or global_cfg.get("lead", {}).get("provider", "claude")
+    judged = [t for t in tasks if t.verify]
+    runs = len(judged) * len(variants) * args.repeat
+    print(
+        f"{runs} runs: {len(judged)} tasks x {len(variants)} variants x {args.repeat}. "
+        "Each one runs the real agents and spends tokens on your accounts "
+        f"(single-provider variants use {provider})."
+    )
+    if not args.yes and not Prompter().confirm("Start?", False):
+        print("Stopped. Nothing ran.")
+        return EXIT_OK
+    out = Path(args.out) if args.out else root / "results"
+    out_file = out / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}.jsonl"
+    results = runner.run(
+        judged,
+        variants,
+        provider=provider,
+        repeat=args.repeat,
+        out_file=out_file,
+        setup=args.setup,
+        keep=args.keep,
+    )
+    print()
+    print(eval_report.markdown(results))
+    print(f"\nSaved {out_file}")
+    return EXIT_OK
+
+
 def cmd_connections(args: argparse.Namespace) -> int:
     """Your own MCP servers: imported from the agent CLIs, secrets in the credential store."""
     import shlex
@@ -1759,6 +1844,38 @@ def build_parser() -> argparse.ArgumentParser:
     )
     flows_cmd.add_argument("--platform", choices=["android", "ios"], help="run: which app")
     flows_cmd.set_defaults(func=cmd_flows)
+    metrics_cmd = sub.add_parser(
+        "metrics", help="what finished tasks cost: tokens, QA fails, work sent back, time"
+    )
+    metrics_cmd.add_argument("--last", type=int, default=0, help="only the last N tasks")
+    metrics_cmd.add_argument("--json", action="store_true")
+    metrics_cmd.set_defaults(func=cmd_metrics)
+    eval_cmd = sub.add_parser(
+        "eval", help="golden tasks on fixture apps (from a clone of the mobile-harness repo)"
+    )
+    eval_cmd.add_argument(
+        "eval_action",
+        choices=["list", "gates", "run", "report"],
+        metavar="action",
+        help="list | gates (no tokens) | run (spends tokens) | report",
+    )
+    eval_cmd.add_argument("files", nargs="*", help="report: result files or folders")
+    eval_cmd.add_argument("--dir", help="the evals folder (default: ./evals)")
+    eval_cmd.add_argument("--task", action="append", help="only this golden task (repeatable)")
+    eval_cmd.add_argument("--variant", default="team,solo", help="run: comma-separated variants")
+    eval_cmd.add_argument("--repeat", type=int, default=1, help="run: runs per task and variant")
+    eval_cmd.add_argument("--provider", help="run: the provider of the single-provider variants")
+    eval_cmd.add_argument(
+        "--setup",
+        choices=["defaults", "minimal"],
+        default="defaults",
+        help="run: set each app up with setup's defaults, or settings only (no installs)",
+    )
+    eval_cmd.add_argument("--out", help="run: the results folder (default: <evals>/results)")
+    eval_cmd.add_argument("--keep", action="store_true", help="keep the app copies and logs")
+    eval_cmd.add_argument("--yes", action="store_true", help="run: do not ask before starting")
+    eval_cmd.add_argument("--json", action="store_true", help="gates: also print JSON")
+    eval_cmd.set_defaults(func=cmd_eval)
     map_cmd = sub.add_parser(
         "map", help="the code map: where code is, built on this computer with no AI (Graphify)"
     )

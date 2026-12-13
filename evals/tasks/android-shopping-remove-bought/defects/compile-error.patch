@@ -1,0 +1,111 @@
+diff --git a/app/src/main/java/dev/mobileharness/eval/shopping/MainActivity.kt b/app/src/main/java/dev/mobileharness/eval/shopping/MainActivity.kt
+index 0d6aa00..02d052e 100644
+--- a/app/src/main/java/dev/mobileharness/eval/shopping/MainActivity.kt
++++ b/app/src/main/java/dev/mobileharness/eval/shopping/MainActivity.kt
+@@ -17,7 +17,12 @@ class MainActivity : ComponentActivity() {
+                 Surface {
+                     val model: ShoppingViewModel = viewModel()
+                     val list by model.list.collectAsStateWithLifecycle()
+-                    ShoppingScreen(list = list, onAdd = model::add, onToggle = model::toggle)
++                    ShoppingScreen(
++                        list = list,
++                        onAdd = model::add,
++                        onToggle = model::toggle,
++                        onRemoveBought = model::removeAllBought,
++                    )
+                 }
+             }
+         }
+diff --git a/app/src/main/java/dev/mobileharness/eval/shopping/ShoppingList.kt b/app/src/main/java/dev/mobileharness/eval/shopping/ShoppingList.kt
+index a60c0cc..2759e4a 100644
+--- a/app/src/main/java/dev/mobileharness/eval/shopping/ShoppingList.kt
++++ b/app/src/main/java/dev/mobileharness/eval/shopping/ShoppingList.kt
+@@ -30,6 +30,12 @@ data class ShoppingList(val items: List<Item> = emptyList()) {
+     fun toggle(id: Long): ShoppingList =
+         copy(items = items.map { if (it.id == id) it.copy(bought = !it.bought) else it })
+ 
++    /** Removes every bought item. */
++    fun removeBought(): ShoppingList = copy(items = items.filterNot { it.bought })
++
++    /** True when at least one item is bought. */
++    val hasBought: Boolean get() = items.any { it.bought }
++
+     /** How many items are still to buy. */
+     val toBuy: Int get() = items.count { !it.bought }
+ }
+diff --git a/app/src/main/java/dev/mobileharness/eval/shopping/ShoppingScreen.kt b/app/src/main/java/dev/mobileharness/eval/shopping/ShoppingScreen.kt
+index 4cf2d3b..e9b3d34 100644
+--- a/app/src/main/java/dev/mobileharness/eval/shopping/ShoppingScreen.kt
++++ b/app/src/main/java/dev/mobileharness/eval/shopping/ShoppingScreen.kt
+@@ -13,6 +13,7 @@ import androidx.compose.material3.Checkbox
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.OutlinedTextField
+ import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableStateOf
+@@ -28,6 +29,7 @@ fun ShoppingScreen(
+     list: ShoppingList,
+     onAdd: (String) -> Unit,
+     onToggle: (Long) -> Unit,
++    onRemoveBought: () -> Unit,
+     modifier: Modifier = Modifier,
+ ) {
+     var draft by rememberSaveable { mutableStateOf("") }
+@@ -54,6 +56,9 @@ fun ShoppingScreen(
+         if (list.items.isEmpty()) {
+             Text(stringResource(R.string.empty_list))
+         } else {
++            TextButton(onClick = onRemoveBought, enabled = list.hasBought) {
++                Text(stringResource(R.string.remove_bought))
++            }
+             LazyColumn {
+                 items(list.items, key = { it.id }) { item ->
+                     Row(
+diff --git a/app/src/main/java/dev/mobileharness/eval/shopping/ShoppingViewModel.kt b/app/src/main/java/dev/mobileharness/eval/shopping/ShoppingViewModel.kt
+index 6874433..a3ac385 100644
+--- a/app/src/main/java/dev/mobileharness/eval/shopping/ShoppingViewModel.kt
++++ b/app/src/main/java/dev/mobileharness/eval/shopping/ShoppingViewModel.kt
+@@ -13,4 +13,6 @@ class ShoppingViewModel : ViewModel() {
+     fun add(name: String) = state.update { it.add(name) }
+ 
+     fun toggle(id: Long) = state.update { it.toggle(id) }
++
++    fun removeBought() = state.update { it.removeBought() }
+ }
+diff --git a/app/src/main/res/values-ar/strings.xml b/app/src/main/res/values-ar/strings.xml
+index 98e3061..84275af 100644
+--- a/app/src/main/res/values-ar/strings.xml
++++ b/app/src/main/res/values-ar/strings.xml
+@@ -5,4 +5,5 @@
+     <string name="add_item">إضافة</string>
+     <string name="empty_list">لا شيء للشراء</string>
+     <string name="to_buy">للشراء: %1$d</string>
++    <string name="remove_bought">حذف ما تم شراؤه</string>
+ </resources>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 9efe0b4..e9f5046 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -5,4 +5,5 @@
+     <string name="add_item">Add</string>
+     <string name="empty_list">Nothing to buy</string>
+     <string name="to_buy">To buy: %1$d</string>
++    <string name="remove_bought">Remove bought</string>
+ </resources>
+diff --git a/app/src/test/java/dev/mobileharness/eval/shopping/ShoppingListTest.kt b/app/src/test/java/dev/mobileharness/eval/shopping/ShoppingListTest.kt
+index b1a637c..98126e7 100644
+--- a/app/src/test/java/dev/mobileharness/eval/shopping/ShoppingListTest.kt
++++ b/app/src/test/java/dev/mobileharness/eval/shopping/ShoppingListTest.kt
+@@ -23,4 +23,10 @@ class ShoppingListTest {
+         assertTrue(list.items.single().bought)
+         assertEquals(0, list.toBuy)
+     }
++
++    @Test
++    fun removesBoughtItems() {
++        val list = ShoppingList().add("milk").add("bread").toggle(1).removeBought()
++        assertEquals(listOf("bread"), list.items.map { it.name })
++    }
+ }

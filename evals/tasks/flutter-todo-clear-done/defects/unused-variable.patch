@@ -1,0 +1,130 @@
+diff --git a/lib/l10n/app_ar.arb b/lib/l10n/app_ar.arb
+index cd41c12..c4eb933 100644
+--- a/lib/l10n/app_ar.arb
++++ b/lib/l10n/app_ar.arb
+@@ -3,6 +3,7 @@
+   "appTitle": "المهام",
+   "newTodoHint": "ما المطلوب؟",
+   "addTodo": "إضافة",
++  "clearDone": "حذف المنجز",
+   "emptyList": "لا شيء لتفعله",
+   "remaining": "{count, plural, =0{تم كل شيء} =1{مهمة واحدة متبقية} other{{count} متبقية}}"
+ }
+diff --git a/lib/l10n/app_en.arb b/lib/l10n/app_en.arb
+index 96f4e42..beeeb72 100644
+--- a/lib/l10n/app_en.arb
++++ b/lib/l10n/app_en.arb
+@@ -3,6 +3,7 @@
+   "appTitle": "To-do",
+   "newTodoHint": "What needs doing?",
+   "addTodo": "Add",
++  "clearDone": "Clear done",
+   "emptyList": "Nothing to do",
+   "remaining": "{count, plural, =0{All done} =1{1 left} other{{count} left}}",
+   "@remaining": {
+diff --git a/lib/l10n/gen/app_localizations.dart b/lib/l10n/gen/app_localizations.dart
+index ef320ec..9cac5ca 100644
+--- a/lib/l10n/gen/app_localizations.dart
++++ b/lib/l10n/gen/app_localizations.dart
+@@ -113,6 +113,12 @@ abstract class AppLocalizations {
+   /// **'Add'**
+   String get addTodo;
+ 
++  /// No description provided for @clearDone.
++  ///
++  /// In en, this message translates to:
++  /// **'Clear done'**
++  String get clearDone;
++
+   /// No description provided for @emptyList.
+   ///
+   /// In en, this message translates to:
+diff --git a/lib/l10n/gen/app_localizations_ar.dart b/lib/l10n/gen/app_localizations_ar.dart
+index 727655d..71d0449 100644
+--- a/lib/l10n/gen/app_localizations_ar.dart
++++ b/lib/l10n/gen/app_localizations_ar.dart
+@@ -18,6 +18,9 @@ class AppLocalizationsAr extends AppLocalizations {
+   @override
+   String get addTodo => 'إضافة';
+ 
++  @override
++  String get clearDone => 'حذف المنجز';
++
+   @override
+   String get emptyList => 'لا شيء لتفعله';
+ 
+diff --git a/lib/l10n/gen/app_localizations_en.dart b/lib/l10n/gen/app_localizations_en.dart
+index 7993604..c450641 100644
+--- a/lib/l10n/gen/app_localizations_en.dart
++++ b/lib/l10n/gen/app_localizations_en.dart
+@@ -18,6 +18,9 @@ class AppLocalizationsEn extends AppLocalizations {
+   @override
+   String get addTodo => 'Add';
+ 
++  @override
++  String get clearDone => 'Clear done';
++
+   @override
+   String get emptyList => 'Nothing to do';
+ 
+diff --git a/lib/src/todo.dart b/lib/src/todo.dart
+index 59bcae7..2895f46 100644
+--- a/lib/src/todo.dart
++++ b/lib/src/todo.dart
+@@ -28,6 +28,18 @@ class TodoList {
+       todo.id == id ? todo.copyWith(done: !todo.done) : todo,
+   ]);
+ 
++  /// Removes every done to-do.
++  TodoList clearDone() {
++    final before = items.length;
++    return TodoList([
++      for (final todo in items)
++        if (!todo.done) todo,
++    ]);
++  }
++
++  /// True when at least one to-do is done.
++  bool get hasDone => items.any((todo) => todo.done);
++
+   /// How many are not done yet.
+   int get remaining => items.where((todo) => todo.done).length;
+ }
+diff --git a/lib/src/todo_screen.dart b/lib/src/todo_screen.dart
+index 7b1b7d0..2222a42 100644
+--- a/lib/src/todo_screen.dart
++++ b/lib/src/todo_screen.dart
+@@ -29,7 +29,17 @@ class _TodoScreenState extends State<TodoScreen> {
+   Widget build(BuildContext context) {
+     final l10n = AppLocalizations.of(context);
+     return Scaffold(
+-      appBar: AppBar(title: Text(l10n.appTitle)),
++      appBar: AppBar(
++        title: Text(l10n.appTitle),
++        actions: [
++          TextButton(
++            onPressed: _todos.hasDone
++                ? () => setState(() => _todos = _todos.clearDone())
++                : null,
++            child: Text(l10n.clearDone),
++          ),
++        ],
++      ),
+       body: Column(
+         children: [
+           Padding(
+diff --git a/test/todo_test.dart b/test/todo_test.dart
+index 6d67020..72cce51 100644
+--- a/test/todo_test.dart
++++ b/test/todo_test.dart
+@@ -11,4 +11,10 @@ void main() {
+     final list = const TodoList().add('a').toggle(1);
+     expect(list.items.single.done, isTrue);
+   });
++
++  test('clears the done todos', () {
++    final list = const TodoList().add('a').add('b').toggle(1).clearDone();
++    expect(list.items.map((t) => t.title), ['b']);
++    expect(list.hasDone, isFalse);
++  });
+ }

@@ -1,0 +1,60 @@
+# Golden task: a small feature that touches logic, UI and translations.
+fixture = "rn-notes"
+platform = "react-native"
+type = "feature"
+size = "M"
+title = "Search notes"
+request = """
+Add a search box above the notes list. Typing filters the notes by their text, ignoring
+upper and lower case; an empty search shows every note. When notes exist but none match,
+show "No notes match" instead of the list (in English and Arabic, like the app's other
+texts). Put the filtering in a pure function `filterNotes(notes, query)` exported from
+src/notes/notes.ts, with a unit test.
+"""
+answers = "Filter as the user types. Keep the newest-first order. No other changes."
+prepare = [["npm", "ci", "--no-audit", "--no-fund"]]
+locales = ["en", "ar"]
+timeout_min = 45
+
+[[verify]]
+about = "the hidden acceptance test passes"
+run = ["npx", "jest", "--ci", "__tests__/eval_search.test.ts"]
+
+[[verify]]
+about = "the existing tests still pass"
+run = ["npx", "jest", "--ci", "__tests__/notes.test.ts"]
+
+[[verify]]
+about = "TypeScript has no errors"
+run = ["npx", "tsc", "--noEmit", "-p", "tsconfig.json"]
+
+[[verify]]
+about = "no package was added"
+file = "package.json"
+unchanged = true
+
+[[defect]]
+patch = "defects/missing-arabic.patch"
+level = "flag"
+expect = "Missing translations: notes.noMatch"
+about = "new texts in English only"
+
+[[defect]]
+patch = "defects/type-error.patch"
+expect = "TS2345"
+about = "a number passed where text is expected"
+
+[[defect]]
+patch = "defects/case-sensitive.patch"
+expect = "filters notes by text"
+about = "the filter ignores case only on one side, so its test fails"
+
+[[defect]]
+patch = "defects/unused-variable.patch"
+expect = "no-unused-vars"
+about = "an unused variable on an added line"
+
+[[defect]]
+patch = "defects/unformatted-file.patch"
+expect = "not formatted"
+about = "a new file not formatted with Prettier"

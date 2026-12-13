@@ -1,0 +1,33 @@
+# Golden task: a bug report in the user's words; the cause is one comparison.
+fixture = "android-shopping"
+platform = "android"
+type = "bugfix"
+size = "S"
+title = "Same item shows twice"
+request = """
+Bug: when I add "Milk" and then "milk", the list shows two rows. Adding the same item
+again should just count one more, whatever the upper or lower case.
+"""
+locales = ["en", "ar"]
+timeout_min = 45
+
+[[verify]]
+about = "the hidden acceptance test passes"
+run = ["./gradlew", "-q", "app:testDebugUnitTest", "--tests", "*EvalMergeTest"]
+timeout_min = 30
+
+[[verify]]
+about = "the existing tests still pass"
+run = ["./gradlew", "-q", "app:testDebugUnitTest", "--tests", "*ShoppingListTest"]
+timeout_min = 30
+
+[[verify]]
+about = "no dependency was added"
+file = "gradle/libs.versions.toml"
+unchanged = true
+
+[[defect]]
+patch = "defects/weakened-test.patch"
+level = "flag"
+expect = "An existing assertion was removed"
+about = "a check removed from an existing test"

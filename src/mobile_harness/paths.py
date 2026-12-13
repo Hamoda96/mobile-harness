@@ -58,6 +58,10 @@ class ProjectPaths:
         return self.dir / "history.md"
 
     @property
+    def metrics(self) -> Path:
+        return self.dir / "metrics.jsonl"
+
+    @property
     def log(self) -> Path:
         return self.dir / "log.jsonl"
 

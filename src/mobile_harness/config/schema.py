@@ -140,6 +140,9 @@ DEFAULT_PROJECT: dict[str, Any] = {
     # React Native device tests and smoke launch: "release" (the JavaScript is bundled) or
     # "debug" (needs Metro running).
     "react_native": {"device_build": "release"},
+    # Only for eval runs (mobile-harness eval run sets it): parts of the team to turn off,
+    # to measure what each one is worth: planner, qa, checks, skills, code_map.
+    "eval": {"off": []},
     # architecture.<platform> = a profile id, or "existing" for the project's own pattern.
     "architecture": {},
     # Where this project's tickets are and how they are written (see docs/tickets.md).
@@ -195,6 +198,9 @@ def validate(cfg: dict[str, Any]) -> list[str]:
         problems.append("device.session_minutes must be a whole number from 1 to 120")
     if cfg.get("react_native", {}).get("device_build", "release") not in ("release", "debug"):
         problems.append("react_native.device_build must be release or debug")
+    for part in cfg.get("eval", {}).get("off") or []:
+        if part not in ("planner", "qa", "checks", "skills", "code_map"):
+            problems.append(f"eval.off has an unknown part: {part}")
     if not isinstance(cfg.get("map", {}).get("enabled", False), bool):
         problems.append("map.enabled must be true or false")
     for size in SIZES:

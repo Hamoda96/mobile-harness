@@ -190,7 +190,19 @@ enabled = true             # the code map: Graphify, on this computer, code only
 - [GitHub accounts](docs/accounts.md): personal and work accounts, what changes in a repository, the token helper, and switching back.
 - [Flutter](docs/platforms/flutter.md): packages and the FVM SDK, analyze on reached code, lints on new lines, formatting, impacted tests, goldens, native builds, ARB translations and doctor.
 - [React Native and Expo](docs/platforms/react-native.md): the project's own tsc, ESLint, Prettier and Jest, related tests, native builds, Expo prebuild, JSON translations and doctor.
+- [Evals](docs/evals.md): golden tasks on fixture apps, gate evals with no tokens, agent evals with parts of the team turned off, the results, and `mobile-harness metrics`.
 - [Kotlin Multiplatform](docs/platforms/kmp.md): targets and source sets, the checks per target, what needs a Mac, the Xcode app, `expect` and `actual`, and doctor.
+
+## Evals
+
+Golden tasks on three small fixture apps (Android, Flutter, React Native) measure the
+harness. `mobile-harness eval gates` checks the zero-token checks against known bad
+changes, with no agents and no tokens. On 2026-12-13 the Flutter and React Native checks
+caught **12 of 12** known bad changes (type and analyzer errors, failing tests, new lint
+warnings, unformatted new files, missing Arabic translations, a removed test assertion)
+and passed **4 of 4** good ones. `mobile-harness eval run` runs the real team against one
+agent alone and with parts turned off; those numbers come after the first runs.
+`mobile-harness metrics` shows what each of your own tasks cost. See [Evals](docs/evals.md).
 
 ## Roadmap
 

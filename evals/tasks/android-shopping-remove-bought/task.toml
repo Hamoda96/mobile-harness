@@ -1,0 +1,52 @@
+# Golden task: a feature across the list's rules, the ViewModel, the screen and two
+# languages.
+fixture = "android-shopping"
+platform = "android"
+type = "feature"
+size = "M"
+title = "Remove bought items"
+request = """
+Add a "Remove bought" button above the list that removes every item that is bought. The
+button is disabled when nothing is bought. Its text must be in English ("Remove bought")
+and Arabic, like the app's other texts. Put the rule in `ShoppingList.removeBought()` with
+a unit test.
+"""
+answers = "A text button is fine. No confirmation dialog."
+locales = ["en", "ar"]
+timeout_min = 60
+
+[[verify]]
+about = "the hidden acceptance test passes"
+run = ["./gradlew", "-q", "app:testDebugUnitTest", "--tests", "*EvalRemoveBoughtTest"]
+timeout_min = 30
+
+[[verify]]
+about = "the existing tests still pass"
+run = ["./gradlew", "-q", "app:testDebugUnitTest", "--tests", "*ShoppingListTest"]
+timeout_min = 30
+
+[[verify]]
+about = "the app builds"
+run = ["./gradlew", "-q", "app:assembleDebug"]
+timeout_min = 30
+
+[[verify]]
+about = "no dependency was added"
+file = "gradle/libs.versions.toml"
+unchanged = true
+
+[[defect]]
+patch = "defects/missing-arabic.patch"
+level = "flag"
+expect = "remove_bought"
+about = "a new string in English only"
+
+[[defect]]
+patch = "defects/compile-error.patch"
+expect = "removeAllBought"
+about = "a call to a function that does not exist"
+
+[[defect]]
+patch = "defects/keeps-bought.patch"
+expect = "removesBoughtItems"
+about = "the rule is upside down, so its test fails"

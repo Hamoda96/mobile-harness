@@ -48,6 +48,9 @@ ENVIRONMENT = re.compile(
     r"Unable to find a matching variant|Gradle could not start your build|"
     r"No space left on device|Unable to tunnel through proxy",
 )
+# A Gradle plugin that cannot be downloaded: the network, unless the change edited the build.
+PLUGIN_MISSING = re.compile(r"Plugin \[id: '[^']+'.*\] was not found in any of the following")
+BUILD_FILES = (".gradle", ".gradle.kts", "libs.versions.toml", "gradle-wrapper.properties")
 
 
 @dataclass
@@ -270,6 +273,8 @@ def parse_output(text: str, root: Path) -> list[Problem]:
             problem = Problem("test", f"{match['test']} failed")
         elif match := ENVIRONMENT.search(line):
             problem = Problem("environment", line[:300])
+        elif PLUGIN_MISSING.search(line):
+            problem = Problem("plugin", line[:300])
         elif match := TASK_FAILED.match(line):
             problem = Problem("task", f"{match['task']} failed")
         if problem and problem.short() not in seen:
@@ -372,6 +377,11 @@ def run_checks(
     if not plan.tasks:
         return CheckResult("SKIPPED", plan, [], result.duration_s, notes=notes)
     problems = parse_output(output, root)
+    build_changed = any(f.endswith(BUILD_FILES) for f in plan.changed_files)
+    for problem in problems:
+        if problem.kind == "plugin":
+            # The change did not touch the build, so the plugin did resolve before: no network.
+            problem.kind = "compile" if build_changed else "environment"
     failed = failed_tasks(output)
     if not any(_is_style_task(t) for t in failed):
         problems = [p for p in problems if p.kind != "style"]  # reported, but not enforced

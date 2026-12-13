@@ -98,6 +98,20 @@ class DetectorTests(TempHomeTestCase):
             any(f.severity == Severity.CRITICAL and "lost assertions" in f.message for f in found)
         )
 
+    def test_an_assertion_swapped_for_another_is_named(self) -> None:
+        # One assertion removed and another added: the count alone would hide it.
+        self.write(
+            "app/src/test/java/app/OrderTest.kt",
+            TEST.replace("assertTrue(isValid())", "assertNotNull(order())"),
+        )
+        found = [f for f in self.findings() if f.detector == "test-tampering"]
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0].severity, Severity.WARNING)
+        self.assertIn(
+            "assertion was removed or rewritten: `assertTrue(isValid())`", found[0].message
+        )
+        self.assertTrue(found[0].escalate)
+
     def test_skip_and_always_true(self) -> None:
         self.write(
             "app/src/test/java/app/OrderTest.kt",

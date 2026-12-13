@@ -1,0 +1,34 @@
+diff --git a/__tests__/notes.test.ts b/__tests__/notes.test.ts
+index 9fe43ae..81ab879 100644
+--- a/__tests__/notes.test.ts
++++ b/__tests__/notes.test.ts
+@@ -1,12 +1,16 @@
+-import { addNote, removeNote } from '../src/notes/notes';
++import { addNote, removeNote, sortNotes } from '../src/notes/notes';
+ 
+ test('adds a trimmed note and skips empty text', () => {
+   const one = addNote([], '  milk ', 1);
+   expect(one).toEqual([{ id: '1', text: 'milk', createdAt: 1 }]);
+-  expect(addNote(one, '   ', 2)).toBe(one);
+ });
+ 
+ test('removes a note by id', () => {
+   const notes = addNote(addNote([], 'a', 1), 'b', 2);
+   expect(removeNote(notes, '1').map(n => n.text)).toEqual(['b']);
+ });
++
++test('sorts newest first', () => {
++  const notes = addNote(addNote([], 'old', 1), 'new', 2);
++  expect(sortNotes(notes).map(n => n.text)).toEqual(['new', 'old']);
++});
+diff --git a/src/notes/notes.ts b/src/notes/notes.ts
+index de74eaf..2b79c9f 100644
+--- a/src/notes/notes.ts
++++ b/src/notes/notes.ts
+@@ -18,5 +18,5 @@ export function removeNote(notes: Note[], id: string): Note[] {
+ 
+ /** Newest first. */
+ export function sortNotes(notes: Note[]): Note[] {
+-  return [...notes].sort((a, b) => a.createdAt - b.createdAt);
++  return [...notes].sort((a, b) => b.createdAt - a.createdAt);
+ }

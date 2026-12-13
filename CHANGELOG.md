@@ -7,6 +7,17 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Evals: golden tasks on three fixture apps in `evals/` (Android Compose, Flutter, React
+  Native, each with English and Arabic), with hidden acceptance tests, known bad changes and
+  a good change. `mobile-harness eval gates` runs the zero-token checks on them (no
+  tokens); `eval run` runs the real team with variants that turn parts off (`team`, `solo`,
+  `bare`, `no-planner`, `no-qa`, `no-checks`, `no-skills`, `no-map`); `eval report` makes
+  the tables. Gate results so far: Flutter and React Native caught 12 of 12, passed 4 of 4.
+- `mobile-harness metrics`: tokens (by provider and role), QA and check failures, work sent
+  back after it was ready, and minutes for every finished task, kept in
+  `.mobile-harness/metrics.jsonl`.
+- `eval.off` (for eval runs only): the parts of the team a task runs without, fixed on the
+  task when it starts and allowed by the state machine only then.
 - Project foundation: README, license, security policy and contribution guide.
 - The task flow: one active task per project, sizes S/M/L, types feature, bugfix,
   upgrade, review and question, enforced by a state machine with receipts bound to
@@ -214,6 +225,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
   and React Native too.
 
 ### Changed
+- Test tampering: a removed or rewritten assertion is named even when the change adds
+  others, so the assertion count stays the same.
 - SwiftUI's `Text("...")` is no longer reported as hardcoded text: it is localized by
   itself. UIKit text set in code is reported instead, and left or right anchors and
   alignment count as RTL problems.
@@ -254,6 +267,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
   before `test-accounts remove`.
 
 ### Fixed
+- Android checks: a Gradle plugin that cannot be downloaded is an environment problem,
+  not a code failure, unless the change edited the build files.
 - Backups made in the same second no longer overwrite each other.
 - The guard now sees Antigravity's MCP calls, which go through one tool
   (`call_mcp_tool`) with the server and tool in its arguments. Before, they were not

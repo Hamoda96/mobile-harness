@@ -110,6 +110,21 @@ def _lines(change: FileChange, pattern: re.Pattern[str]) -> list[tuple[int, str]
     return [(number, text) for number, text in change.added if pattern.search(text)]
 
 
+def _squash(text: str) -> str:
+    return re.sub(r"\s+", "", text)
+
+
+def _dropped_assertions(change: FileChange) -> list[tuple[int, str]]:
+    """Removed lines with an assertion that is not in the file any more, even if the
+    change adds other assertions (so the count alone would hide it)."""
+    kept = {_squash(text) for text in (change.new_text or "").splitlines()}
+    return [
+        (number, text)
+        for number, text in change.removed
+        if ASSERTIONS.search(text) and _squash(text) not in kept
+    ]
+
+
 def detect(ctx: DiffContext) -> list[Finding]:
     findings: list[Finding] = []
     for change in ctx.changes:
@@ -137,6 +152,19 @@ def detect(ctx: DiffContext) -> list[Finding]:
                         path,
                         f"An existing test lost assertions ({before} -> {after}).",
                         hint="Tests must not be weakened to make a change pass.",
+                        escalate=True,
+                    )
+                )
+            elif dropped := _dropped_assertions(change):
+                number, text = dropped[0]
+                findings.append(
+                    Finding(
+                        NAME,
+                        Severity.WARNING,
+                        path,
+                        f"An existing assertion was removed or rewritten: `{text.strip()[:120]}`. "
+                        "QA checks that the change is justified.",
+                        line=number,
                         escalate=True,
                     )
                 )

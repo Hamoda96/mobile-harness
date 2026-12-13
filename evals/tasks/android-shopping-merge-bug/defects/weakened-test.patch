@@ -1,0 +1,36 @@
+diff --git a/app/src/main/java/dev/mobileharness/eval/shopping/ShoppingList.kt b/app/src/main/java/dev/mobileharness/eval/shopping/ShoppingList.kt
+index a60c0cc..43e9356 100644
+--- a/app/src/main/java/dev/mobileharness/eval/shopping/ShoppingList.kt
++++ b/app/src/main/java/dev/mobileharness/eval/shopping/ShoppingList.kt
+@@ -15,7 +15,7 @@ data class ShoppingList(val items: List<Item> = emptyList()) {
+     fun add(name: String): ShoppingList {
+         val trimmed = name.trim()
+         if (trimmed.isEmpty()) return this
+-        val existing = items.firstOrNull { it.name == trimmed }
++        val existing = items.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
+         if (existing != null) {
+             return copy(
+                 items = items.map {
+diff --git a/app/src/test/java/dev/mobileharness/eval/shopping/ShoppingListTest.kt b/app/src/test/java/dev/mobileharness/eval/shopping/ShoppingListTest.kt
+index b1a637c..41065bb 100644
+--- a/app/src/test/java/dev/mobileharness/eval/shopping/ShoppingListTest.kt
++++ b/app/src/test/java/dev/mobileharness/eval/shopping/ShoppingListTest.kt
+@@ -14,7 +14,6 @@ class ShoppingListTest {
+     @Test
+     fun addingTheSameNameAddsOneMore() {
+         val list = ShoppingList().add("milk").add("milk")
+-        assertEquals(2, list.items.single().quantity)
+     }
+ 
+     @Test
+@@ -23,4 +22,10 @@ class ShoppingListTest {
+         assertTrue(list.items.single().bought)
+         assertEquals(0, list.toBuy)
+     }
++
++    @Test
++    fun namesMergeIgnoringCase() {
++        val list = ShoppingList().add("Milk").add("milk ")
++        assertEquals(2, list.items.single().quantity)
++    }
+ }

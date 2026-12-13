@@ -1,0 +1,25 @@
+diff --git a/lib/src/todo.dart b/lib/src/todo.dart
+index 59bcae7..7d0f781 100644
+--- a/lib/src/todo.dart
++++ b/lib/src/todo.dart
+@@ -29,5 +29,5 @@ class TodoList {
+   ]);
+ 
+   /// How many are not done yet.
+-  int get remaining => items.where((todo) => todo.done).length;
++  int get remaining => items.where((todo) => !todo.done).length;
+ }
+diff --git a/test/todo_test.dart b/test/todo_test.dart
+index 6d67020..428398f 100644
+--- a/test/todo_test.dart
++++ b/test/todo_test.dart
+@@ -11,4 +11,9 @@ void main() {
+     final list = const TodoList().add('a').toggle(1);
+     expect(list.items.single.done, isTrue);
+   });
++
++  test('counts the todos that are not done', () {
++    final list = const TodoList().add('a').add('b').toggle(1);
++    expect(list.remaining, 1);
++  });
+ }
