@@ -14,6 +14,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from ..codemap import LOOKUPS as MAP_LOOKUPS
 from ..config.schema import DEFAULT_GENERATED, DEFAULT_PROTECTED, DEFAULT_SECRETS
 from ..core import device_session
 from ..paths import PROJECT_DIRNAME
@@ -154,6 +155,18 @@ AGENT_DEVICE_ASK = {
     "clear-app-state": "It deletes the app's data on the device.",
     "reset-keychain": "It wipes the simulator's keychain, for every app on it.",
 }
+# `mobile-harness map` actions that change the project's settings or install software.
+MAP_ASK = {
+    "on": "Turning on the code map changes the project's settings (it is built on this "
+    "computer, from the code only).",
+    "off": "Turning off the code map changes the project's settings.",
+    "install": "Installing Graphify (the code map) installs software on this computer.",
+}
+# Graphify commands that only read its map; the others change its setup, write files, or
+# can send files to an AI service.
+GRAPHIFY_READ = frozenset({*MAP_LOOKUPS, "god-nodes", "cycles", "help"})
+INSTALLERS = {"pipx": {"install", "reinstall", "upgrade", "inject", "uninstall"}}
+INSTALLERS["brew"] = {"install", "reinstall", "upgrade", "uninstall", "tap"}
 CLOUD_TOOLS = {"gcloud", "aws", "az", "kubectl", "terraform", "helm", "pulumi", "heroku", "vercel"}
 SAFE_FASTLANE = {"lanes", "list", "--version", "-v", "env", "test", "tests", "lint", "scan"}
 SAFE_NPX = {"expo", "react-native", "jest", "tsc", "eslint", "prettier", "detox", "pod-install"}
@@ -412,6 +425,10 @@ class Policy:
             return _ask("This Gradle task publishes outside your machine.", "command", raw)
         if program in ("npm", "yarn", "pnpm", "bun") and args:
             return self._package_manager(program, lowered, raw)
+        if program in INSTALLERS and lowered[:1] and lowered[0] in INSTALLERS[program]:
+            return _ask("Installing software on this computer needs your approval.", "command", raw)
+        if program == "graphify":
+            return self._graphify(lowered, raw)
         python_add = program in ("pip", "pip3", "uv", "poetry") and any(
             a in ("install", "add") for a in lowered
         )
@@ -470,12 +487,26 @@ class Policy:
         # can check; on the command line every device command asks.
         return _ask("Agents use devices only when you ask.", "command", raw)
 
+    def _graphify(self, args: list[str], raw: str) -> Decision:
+        words = [a for a in args if not a.startswith("-")]
+        if not words or words[0] in GRAPHIFY_READ:
+            return ALLOW
+        return _ask(
+            f"`graphify {words[0]}` changes Graphify's setup, writes files or can send files "
+            "to an AI service. The harness keeps the code map up to date "
+            "(`mobile-harness map update`).",
+            "command",
+            raw,
+        )
+
     def _harness(self, args: list[str]) -> Decision:
         words = [a for a in args if not a.startswith("-") and a not in ("-m", "mobile_harness")]
         sub = words[0] if words else ""
+        action = words[1] if len(words) > 1 else ""
+        if sub == "map" and (action in ("", "show") or action in MAP_LOOKUPS):
+            return ALLOW  # lookups only read the code map
         if self.role in SUBAGENT_ROLES:
             return _deny("Team agents do not run mobile-harness; the Lead does.")
-        action = words[1] if len(words) > 1 else ""
         if sub == "git-credential":
             return _deny("The credential helper prints a token. Only git runs it.")
         if sub == "mcp" and action == "run":
@@ -506,6 +537,10 @@ class Policy:
                 return _ask(HARNESS_ASK[action], "command", raw)
         if sub == "skills" and action in ("add", "update", "remove"):
             return _ask("Installing or removing agent skills needs your approval.", "command", raw)
+        if sub == "map" and action in MAP_ASK:
+            return _ask(MAP_ASK[action], "command", raw)
+        if sub == "lsp" and action in ("add", "remove"):
+            return _ask("Changing Claude Code's plugins needs your approval.", "command", raw)
         if sub == "account" and action in ("add", "remove", "use"):
             return _ask(
                 "Changing GitHub accounts or a repository's identity needs your approval.",

@@ -46,6 +46,8 @@ flowchart TB
 | `conventions.py` | The commit style, ticket keys, branch prefixes and templates, and the suggested commit message. |
 | `coexist.py` | Other agent setups in the project, and pausing the older Android kit's agy hooks. |
 | `skills/` | The catalog of reviewed agent skills, their hash check, the content review and the installer. |
+| `codemap.py` | The code map: installing Graphify, building and updating the map with no AI, the lookups agents run, and what each role is told about it. |
+| `lsp.py` | Claude Code's official language-server plugins: which fit a platform, installing them for one project, and whether each server is installed. |
 | `mcp/` | The catalog of MCP servers, writing one definition into each CLI's project config, your own servers (`connections.py`), the stdio-to-HTTP bridge (`bridge.py`) and a small client that checks a server (`client.py`). |
 | `credstore.py` | Secrets in the system's credential store: the macOS keychain, the Secret Service, or the Windows Credential Manager. |
 | `tickets.py` | Where a project's tickets are, which server reads them, the ticket language and style, and the Lead's ticket rules. |
@@ -67,6 +69,7 @@ Per project, in `.mobile-harness/` (hidden from git through `.git/info/exclude`)
   mcp.json              the MCP servers mobile-harness added, per CLI
   account.json          the GitHub account in use, and the git settings it replaced
   backups/              each config file as it was before an MCP or account change
+  map/                  the code map (Graphify's graph.json), when it is on
   debug/                daily debug log (secrets removed), kept 14 days
   runs/<task>/<role>-N/ working files of each agent call (a tester's evidence/ too)
   device-session.json   only while an agent's device test runs

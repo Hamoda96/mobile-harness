@@ -23,11 +23,14 @@ through it first. It answers **allow**, **ask** or **deny**.
 | A tap or a screenshot by the tester agent in a device test you asked for | allow |
 | `sudo`, reading the keychain, printing the whole environment | deny |
 | `mobile-harness approve`, `mobile-harness setup` by an agent | deny |
+| `mobile-harness map callers HomeViewModel` (a code map lookup, by any agent) | allow |
+| `mobile-harness map on`, `lsp add`, `pipx install`, `brew install` by the Lead | ask |
 | `mobile-harness task push`, `task close --commit`, `task waive` by the Lead | ask |
 | An MCP tool that sends, deletes, publishes or pushes | ask |
 
 Team agents (Planner, Implementer, QA, and the device tester) cannot run
-`mobile-harness` at all, and cannot read the task files of the role that reviews them.
+`mobile-harness`, except its code map lookups, and cannot read the task files of the role
+that reviews them.
 
 ### How "ask" reaches you
 
@@ -144,6 +147,12 @@ programs' environments. See [connections.md](connections.md).
   your agent CLIs start (MobileBuildMCP from npm, with its error reports off). The
   `kotlinlang` server is remote: the agents' searches go to JetBrains. Your connections
   talk to the servers you set up, as they did in your CLIs.
+- The code map is built by Graphify on your computer, from your code alone: mobile-harness
+  turns off its AI backends and its query log, so nothing is sent. Installing it downloads
+  `graphifyy` from PyPI. See [code-map.md](code-map.md).
+- Claude Code's language-server plugins come from Anthropic's official plugin marketplace
+  on GitHub, and their servers run on your computer. Claude Code updates official plugins
+  by itself.
 - Each project can limit which vendors may see its code (`privacy.allowed_providers`).
 - Next to another agent harness, the guard and the other harness's hooks both run. See
   [coexistence.md](coexistence.md).

@@ -80,12 +80,33 @@ SWIFTDATA = Source(
     "MIT",
     "Paul Hudson",
 )
+CAVEMAN = Source(
+    "JuliusBrussee/caveman",
+    "35c0b3066f039a5e49f07faec2585270da15e37f",  # v5.1.0
+    "Apache-2.0",
+    "Julius Brussee",
+)
 
 UPGRADE = ("planner", "implementer")
 REVIEW = ("planner", "qa")
 KMP = ("kmp",)
+EVERY_PLATFORM = ("android", "ios", "kmp", "flutter", "react-native")
+LEAD = ("lead",)  # the Lead's own chat with you, not the team's work
 
 SKILLS: tuple[Skill, ...] = (
+    # ---- every platform --------------------------------------------------------------------
+    Skill(
+        "caveman",
+        CAVEMAN,
+        "skills/caveman",
+        "b51af74aacdadbc3c2d6bb79f05db58dc521854b87f7ffabd48faf286a81ed31",
+        EVERY_PLATFORM,
+        "core",
+        "short chat replies from the Lead: the answer first, every fact kept, in your language",
+        roles=LEAD,
+        notes="Only the skill, which is plain text. Caveman's own installer also adds a proxy "
+        "and usage statistics; mobile-harness does not install them.",
+    ),
     # ---- Android ------------------------------------------------------------------------
     Skill(
         "testing-setup",

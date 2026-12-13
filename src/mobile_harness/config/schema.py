@@ -147,6 +147,8 @@ DEFAULT_PROJECT: dict[str, Any] = {
         "custom": "",  # your own rule, for custom
         "style": "",  # how the team writes tickets, summed up by the Lead with your OK
     },
+    # The code map (Graphify, on this computer, code only, no AI): see docs/code-map.md.
+    "map": {"enabled": False},
 }
 
 
@@ -186,6 +188,8 @@ def validate(cfg: dict[str, Any]) -> list[str]:
     minutes = cfg.get("device", {}).get("session_minutes", 30)
     if not isinstance(minutes, int) or isinstance(minutes, bool) or not 1 <= minutes <= 120:
         problems.append("device.session_minutes must be a whole number from 1 to 120")
+    if not isinstance(cfg.get("map", {}).get("enabled", False), bool):
+        problems.append("map.enabled must be true or false")
     for size in SIZES:
         value = cfg.get("budget", {}).get(size)
         if value is not None and (not isinstance(value, int) or value <= 0):

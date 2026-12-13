@@ -6,7 +6,18 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .. import accounts, architecture, coexist, config, conventions, credstore, mcp, skills
+from .. import (
+    accounts,
+    architecture,
+    codemap,
+    coexist,
+    config,
+    conventions,
+    credstore,
+    lsp,
+    mcp,
+    skills,
+)
 from .. import tickets as ticket_rules
 from ..architecture import Report
 from ..config.schema import (
@@ -421,7 +432,9 @@ def _skills(p: Prompter, root: Path, cfg: dict[str, Any]) -> None:
     found = skills.plan(root, cfg["project"]["platforms"])
     if not found.missing:
         return
-    p.say("Official agent skills fit this project (each pinned to a reviewed version):")
+    p.say(
+        "Agent skills fit this project (official or well known, each pinned to a reviewed version):"
+    )
     for skill in found.missing:
         p.say(f"  - {skill.label}: {skill.about}")
     later = "Later: mobile-harness skills add --recommended"
@@ -438,6 +451,58 @@ def _skills(p: Prompter, root: Path, cfg: dict[str, Any]) -> None:
         p.say(f"Installed and checked: {', '.join(outcome.installed)}")
     for name, why in outcome.failed.items():
         p.say(f"Not installed: {name}, {why}")
+
+
+def _code_map(p: Prompter, root: Path, cfg: dict[str, Any]) -> None:
+    """Offer the code map: Graphify, on this computer, from the code only, with no AI."""
+    p.say(
+        "The code map: Graphify (Apache-2.0) builds a graph of your code on this computer, "
+        "from the code only, with no AI and no network. The team asks it where code is, so "
+        "it reads fewer files."
+    )
+    have = codemap.executable() is not None
+    later = "Later: mobile-harness map on"
+    if not have and codemap.install_argv() is None:
+        p.say(f"Skipped: installing Graphify needs uv or pipx. {later}")
+        return
+    question = "Turn it on?" if have else f"Install Graphify {codemap.VERSION} and turn it on?"
+    if not p.confirm(question, True):
+        p.say(later)
+        return
+    if not have:
+        ok, message = codemap.install()
+        p.say(message)
+        if not ok:
+            p.say(later)
+            return
+    result = codemap.build(root)
+    p.say(f"Code map {result.message}" if result.ok else f"{result.message} {later}")
+    if result.ok:
+        cfg.setdefault("map", {})["enabled"] = True
+
+
+def _code_intelligence(p: Prompter, root: Path, cfg: dict[str, Any]) -> None:
+    """Offer Claude Code's language server plugins whose server is on this computer."""
+    providers = cfg.get("privacy", {}).get("allowed_providers", list(PROVIDERS))
+    if "claude" not in providers or lsp.claude() is None:
+        return
+    have = lsp.installed(root) or {}
+    for plugin in lsp.for_platforms(cfg["project"]["platforms"]):
+        if plugin.name in have:
+            continue
+        if not lsp.server_found(plugin):
+            p.say(
+                f"For Claude to see {plugin.language} errors after each edit: install "
+                f"`{plugin.server}` ({plugin.get_server}), then: mobile-harness lsp add "
+                f"{plugin.name}"
+            )
+            continue
+        caution = f" {plugin.caution}" if plugin.caution else ""
+        question = f"Add {plugin.name} for Claude Code? {lsp.benefit(plugin)}.{caution}"
+        if not p.confirm(question, not plugin.caution):
+            continue
+        ok, message = lsp.add(root, [plugin])[plugin.name]
+        p.say(f"{'Added' if ok else 'Not added'}: {plugin.name} ({message})")
 
 
 def _mcp(p: Prompter, root: Path, cfg: dict[str, Any]) -> None:
@@ -699,8 +764,10 @@ def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
     p.say("Scanning the project...")
     scan(root, cfg)
     p.say(f"Wrote {paths.understanding}")
+    _code_map(p, root, cfg)
     _skills(p, root, cfg)
     _mcp(p, root, cfg)
+    _code_intelligence(p, root, cfg)
     _tickets(p, root, cfg, global_cfg)
     config.save_project(cfg, paths)
     if p.confirm("Add the Lead's instructions to AGENTS.md and CLAUDE.md?", True):

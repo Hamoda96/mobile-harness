@@ -16,7 +16,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import __version__, config, tickets
+from . import __version__, codemap, config, lsp, tickets
 from .config import toml_io
 from .config.schema import PROVIDERS, ROLES, deep_merge
 from .core import flow
@@ -146,6 +146,149 @@ def _show(h: flow.Harness, what: str) -> flow.StepResult:
         return flow.StepResult(True, report.device_test_text(data, snapshot.write_tree(h.root)))
     data = h.load_json(task, f"{what}.json")
     return flow.StepResult(data is not None, json.dumps(data, indent=2, ensure_ascii=False))
+
+
+def _task_open(paths: ProjectPaths) -> bool:
+    if paths.config.exists() and TaskStore(paths).active() is not None:
+        print("A task is open. Finish or close it first, so its changes stay apart.")
+        return True
+    return False
+
+
+def _sync_lead_rules(root: Path, cfg: dict[str, Any]) -> None:
+    from .rules import generator
+
+    agents = root / "AGENTS.md"
+    if agents.exists() and generator.BEGIN in agents.read_text(encoding="utf-8"):
+        generator.sync_project(root, cfg)
+        print("AGENTS.md: the Lead's instructions are updated.")
+
+
+def cmd_map(args: argparse.Namespace) -> int:
+    root = find_project_root()
+    if root is None:
+        print("Run this inside your app's git repository.")
+        return EXIT_FAIL
+    paths = ProjectPaths(root)
+    global_cfg = config.load_global()
+    raw = toml_io.load(paths.config) if paths.config.exists() else {}
+    cfg = config.effective(global_cfg, raw)
+    action, words = args.map_action, list(args.words or [])
+    if action in codemap.LOOKUPS:
+        problem = codemap.lookup_problem(action, words)
+        if problem:
+            print(problem)
+            return EXIT_FAIL
+        if codemap.executable() is None or not codemap.graph_file(root).exists():
+            print("This project has no code map. The Lead can turn it on: mobile-harness map on")
+            return EXIT_FAIL
+        here = Path.cwd().resolve()
+        cwd = here if here.is_relative_to(root.resolve()) else root
+        out = codemap.lookup(root, action, words, depth=args.depth, budget=args.budget, cwd=cwd)
+        sys.stdout.write(out.stdout)
+        if not out.ok and out.stderr.strip():
+            sys.stderr.write(out.stderr)
+        return EXIT_FAIL if out.timed_out else out.returncode
+    if words:
+        print(f"`mobile-harness map {action}` takes no names.")
+        return EXIT_FAIL
+    if action == "show":
+        print("\n".join(codemap.describe(root, cfg)))
+        return EXIT_OK
+    if action == "update":
+        if not codemap.enabled(cfg):
+            print("The code map is off. Turn it on: mobile-harness map on")
+            return EXIT_FAIL
+        result = codemap.update(root)
+        print(f"Code map {result.message}" if result.ok else result.message)
+        return EXIT_OK if result.ok else EXIT_FAIL
+    if action == "install" or (action == "on" and codemap.executable() is None):
+        print(
+            f"Installing Graphify {codemap.VERSION} ({codemap.LICENSE}, {codemap.URL}), "
+            f"the PyPI package {codemap.PACKAGE}..."
+        )
+        ok, message = codemap.install()
+        print(("✓ " if ok else "✗ ") + message)
+        if not ok or action == "install":
+            return EXIT_OK if ok else EXIT_FAIL
+    if not paths.config.exists():
+        print("Run `mobile-harness setup project` in the project first.")
+        return EXIT_FAIL
+    if _task_open(paths):
+        return EXIT_FAIL
+    section = dict(raw.get("map", {})) if isinstance(raw.get("map"), dict) else {}
+    if action == "on":
+        print("Building the code map (code only, on this computer, no AI)...")
+        result = codemap.build(root)
+        print(f"Code map {result.message}" if result.ok else result.message)
+        if not result.ok:
+            return EXIT_FAIL
+        section["enabled"] = True
+    else:
+        section["enabled"] = False
+        codemap.remove(root)
+        print("The code map is off, and its files are deleted.")
+    raw["map"] = section
+    cfg = config.effective(global_cfg, raw)
+    config.save_project(raw, paths)
+    _sync_lead_rules(root, cfg)
+    return EXIT_OK
+
+
+def cmd_lsp(args: argparse.Namespace) -> int:
+    from . import skills
+
+    root = find_project_root()
+    if root is None:
+        print("Run this inside your app's git repository.")
+        return EXIT_FAIL
+    paths = ProjectPaths(root)
+    project_cfg = config.load_project(paths) if paths.config.exists() else {}
+    cfg = config.effective(config.load_global(), project_cfg)
+    platforms = skills.platform_list(cfg, root)
+    providers = list(cfg.get("privacy", {}).get("allowed_providers", list(PROVIDERS)))
+    if args.lsp_action == "list":
+        if "claude" not in providers:
+            print("Language server plugins are for Claude Code, which this project does not use.")
+            return EXIT_OK
+        fitting = lsp.for_platforms(platforms)
+        if not fitting:
+            print("No language server plugin fits this project's platforms yet.")
+            return EXIT_OK
+        print(
+            "Language server plugins for Claude Code (Anthropic's official marketplace): "
+            "Claude sees the errors its edits cause right after each edit, before a build."
+        )
+        for ok, detail, fix in lsp.status(root, platforms, providers, every=True):
+            mark = "✓" if ok else "✗" if ok is False else "-"
+            print(f"{mark} {detail}" + (f"\n    {fix}" if fix else ""))
+        return EXIT_OK
+    names = list(dict.fromkeys(args.names or []))
+    unknown = [n for n in names if n not in lsp.BY_NAME]
+    if not names or unknown:
+        known = ", ".join(lsp.BY_NAME)
+        print(f"Not a plugin here: {', '.join(unknown)}. Known: {known}" if unknown else known)
+        return EXIT_FAIL
+    if _task_open(paths):
+        return EXIT_FAIL
+    chosen = [lsp.BY_NAME[n] for n in names]
+    if args.lsp_action == "add":
+        for plugin in chosen:
+            if plugin.caution:
+                print(f"Note: {plugin.caution}")
+            if not lsp.server_found(plugin):
+                print(
+                    f"Note: {plugin.name} needs the `{plugin.server}` server on your PATH: "
+                    f"{plugin.get_server}"
+                )
+        results = lsp.add(root, chosen)
+    else:
+        results = lsp.remove(root, chosen)
+    for name, (ok, message) in results.items():
+        print(f"{'✓' if ok else '✗'} {name}: {message}")
+    if any(ok for ok, _ in results.values()):
+        print("Claude Code sessions started from now on load the change.")
+    return EXIT_OK if all(ok for ok, _ in results.values()) else EXIT_FAIL
 
 
 # ---- other commands -------------------------------------------------------------------------
@@ -1458,6 +1601,27 @@ def build_parser() -> argparse.ArgumentParser:
     tickets_cmd.add_argument("--custom", help="your own rule, for --language custom")
     tickets_cmd.add_argument("--clear", action="store_true", help="style: forget the saved style")
     tickets_cmd.set_defaults(func=cmd_tickets)
+    map_cmd = sub.add_parser(
+        "map", help="the code map: where code is, built on this computer with no AI (Graphify)"
+    )
+    map_cmd.add_argument(
+        "map_action",
+        nargs="?",
+        choices=["show", "on", "off", "update", "install", *codemap.LOOKUPS],
+        default="show",
+        metavar="action",
+        help="show, on, off, update, install, or a lookup: " + ", ".join(codemap.LOOKUPS),
+    )
+    map_cmd.add_argument("words", nargs="*", help="lookups: a name, a file, or a question")
+    map_cmd.add_argument("--depth", type=int, help="callers, affected, query: how many steps")
+    map_cmd.add_argument("--budget", type=int, help="query: the most tokens in the answer")
+    map_cmd.set_defaults(func=cmd_map)
+    lsp_cmd = sub.add_parser(
+        "lsp", help="language server plugins for Claude Code: errors after each edit"
+    )
+    lsp_cmd.add_argument("lsp_action", nargs="?", choices=["list", "add", "remove"], default="list")
+    lsp_cmd.add_argument("names", nargs="*", help="plugin names, as `lsp list` shows them")
+    lsp_cmd.set_defaults(func=cmd_lsp)
     check = sub.add_parser("check", help="run the zero-token checks on the current changes")
     check.add_argument("--detectors-only", action="store_true", help="skip the build")
     check.add_argument("--json", action="store_true")

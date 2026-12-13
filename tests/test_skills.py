@@ -223,8 +223,9 @@ class CatalogTests(TempHomeTestCase):
             self.assertRegex(skill.hash, r"^[0-9a-f]{64}$", skill.name)
             self.assertIn(skill.tier, ("core", "detected", "optional"), skill.name)
             self.assertEqual(skill.tier == "detected", bool(skill.when), skill.name)
-            self.assertLessEqual(set(skill.platforms), {"android", "ios", "kmp"}, skill.name)
-            self.assertLessEqual(set(skill.roles), {"planner", "implementer", "qa"}, skill.name)
+            self.assertLessEqual(set(skill.platforms), set(catalog.EVERY_PLATFORM), skill.name)
+            roles = {"planner", "implementer", "qa", "lead"}
+            self.assertLessEqual(set(skill.roles), roles, skill.name)
             self.assertIn(skill.source.license, ("MIT", "Apache-2.0"), skill.name)
 
     def test_facts_pick_the_skills(self) -> None:
@@ -249,6 +250,7 @@ class CatalogTests(TempHomeTestCase):
         self.assertEqual(
             names,
             [
+                "caveman",
                 "testing-setup",
                 "jetpack-compose-performance",
                 "migrate-xml-views-to-jetpack-compose",
@@ -259,7 +261,8 @@ class CatalogTests(TempHomeTestCase):
             ],
         )
         self.assertEqual(
-            [s.name for s in catalog.recommended(["ios"], set())], ["swift-concurrency-pro"]
+            [s.name for s in catalog.recommended(["ios"], set())],
+            ["caveman", "swift-concurrency-pro"],
         )
         self.assertNotIn("r8-analyzer", names, "skills with scripts are optional")
 
@@ -458,7 +461,7 @@ class CliTests(TempHomeTestCase):
         self.assertEqual(code, 0, text)
         self.assertIn("✓ swift-concurrency-pro: installed and checked (3 files, 4 KB)", text)
         chosen = self.add_calls[0].args[1]
-        self.assertEqual([s.name for s in chosen], ["swift-concurrency-pro"])
+        self.assertEqual([s.name for s in chosen], ["caveman", "swift-concurrency-pro"])
 
     def test_update_shows_the_changes_and_asks(self) -> None:
         real = catalog.BY_NAME["swift-concurrency-pro"]
