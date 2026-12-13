@@ -116,6 +116,7 @@ TESTER = _obj(
         ),
         "restored": {"type": "boolean"},
         "could_not": _arr(STR),
+        "flows": _arr(STR),  # Maestro flows the tester wrote, proposed as regression tests
     }
 )
 

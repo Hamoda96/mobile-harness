@@ -110,7 +110,8 @@ never fetched.
 
 ## Limits in v0.3
 
-- Device tests and the smoke launch for Flutter apps come with the Maestro part of v0.3.
+- Agent device tests, the smoke launch, crash capture and Maestro flows work for Flutter
+  apps: see [device testing](../device-testing.md#flutter-and-react-native).
 - Integration tests (`integration_test/`) need a device and are not run by the checks.
 - The app must be at the repository root. A Flutter app in a subfolder of a bigger
   repository is not detected yet.

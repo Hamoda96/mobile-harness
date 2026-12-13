@@ -107,6 +107,8 @@ DEFAULT_GLOBAL: dict[str, Any] = {
         "crash_capture": False,  # read the app's crashes while you test a change
         "serial": "",  # which device, when several are connected
         "session_minutes": 30,  # how long an agent's device test may use the device
+        "maestro_regression": True,  # run the project's .maestro/ flows before a device test
+        "maestro_account": "",  # the test account the login subflow uses ("" = the first)
     },
     # git.account: the GitHub account a project uses ("" = the computer's own git identity).
     "git": {"allow_commit": False, "allow_push": False, "account": ""},
@@ -135,6 +137,9 @@ DEFAULT_PROJECT: dict[str, Any] = {
     # iOS: the scheme checks build and test ("" = the app's scheme) and the simulator
     # ("" = an iPhone on the newest iOS).
     "ios": {"scheme": "", "simulator": ""},
+    # React Native device tests and smoke launch: "release" (the JavaScript is bundled) or
+    # "debug" (needs Metro running).
+    "react_native": {"device_build": "release"},
     # architecture.<platform> = a profile id, or "existing" for the project's own pattern.
     "architecture": {},
     # Where this project's tickets are and how they are written (see docs/tickets.md).
@@ -188,6 +193,8 @@ def validate(cfg: dict[str, Any]) -> list[str]:
     minutes = cfg.get("device", {}).get("session_minutes", 30)
     if not isinstance(minutes, int) or isinstance(minutes, bool) or not 1 <= minutes <= 120:
         problems.append("device.session_minutes must be a whole number from 1 to 120")
+    if cfg.get("react_native", {}).get("device_build", "release") not in ("release", "debug"):
+        problems.append("react_native.device_build must be release or debug")
     if not isinstance(cfg.get("map", {}).get("enabled", False), bool):
         problems.append("map.enabled must be true or false")
     for size in SIZES:

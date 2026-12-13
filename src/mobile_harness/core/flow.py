@@ -25,7 +25,7 @@ from ..debuglog import DebugLog
 from ..detectors import Finding, Severity, run_all
 from ..detectors.base import build_context
 from ..paths import ProjectPaths, find_project_root
-from ..platforms import kmp, quiet
+from ..platforms import app_device, kmp, maestro, quiet
 from ..platforms.android import checks as android_checks
 from ..platforms.android import device as android_device
 from ..platforms.android import gates as android_gates
@@ -177,6 +177,8 @@ class Harness:
                 points.append({"platform": "android", **point})
         if "ios" in platforms and (point := ios_device.capture_point(self.root, self.cfg)):
             points.append({"platform": "ios", **point})
+        if app := app_device.kind(platforms):
+            points += app_device.capture_points(self.root, app, self.cfg)
         if points:
             self.save_json(task, "crash-capture.json", points)
             devices = ", ".join(str(p["device"]) for p in points)
@@ -745,6 +747,11 @@ def check_step(h: Harness) -> StepResult:
         for name, result in builds:
             if name == "iOS" and result.status == "PASS":
                 _ios_extras(h, result, extras, extra_problems)
+        app = app_device.kind(platforms)
+        if app and h.cfg.get("device", {}).get("smoke_launch"):
+            timeout = float(h.cfg.get("limits", {}).get("build_timeout_min", 20)) * 60
+            smoke = app_device.smoke_launch(h.root, app, h.cfg, timeout_s=timeout)
+            _add_smoke(extras, extra_problems, smoke)
     if build_status == "ENVIRONMENT":
         status = "ENVIRONMENT"
     elif build_status == "FAIL" or critical or extra_problems:
@@ -907,12 +914,25 @@ def device_test_platforms(h: Harness) -> list[str]:
         found.append("android")
     if platforms & {"ios", "kmp"} and ios_project.load(h.root) is not None:
         found.append("ios")
+    if app := app_device.kind(platforms):
+        found += [p for p in app_device.platforms(h.root, app) if p not in found]
     return found
 
 
 def device_job(h: Harness, platform: str) -> tuple[DeviceJob | None, str]:
     """Choose the device for the platform's app, or say why there is none."""
     timeout = float(h.cfg.get("limits", {}).get("build_timeout_min", 20)) * 60
+    if app := app_device.kind(h.platforms()):
+        target, why = app_device.choose(h.root, platform, h.cfg)
+        if target is None:
+            return None, why
+        chosen = target
+        return DeviceJob(
+            chosen,
+            lambda: app_device.install_app(h.root, app, platform, h.cfg, chosen, timeout),
+            lambda: app_device.clock(h.root, chosen),
+            lambda since, installed: app_device.crashes(h.root, chosen, since, installed),
+        ), ""
     if platform == "android":
         project = android_project.load(h.root)
         if project is None:
@@ -942,6 +962,57 @@ def device_job(h: Harness, platform: str) -> tuple[DeviceJob | None, str]:
         time.time,
         lambda since, app: ios_device.mac_crashes(since, app.app_id, app.process),
     ), ""
+
+
+def run_regression(h: Harness, platform: str = "") -> StepResult:
+    """Install the current app on a device and run the project's Maestro flows on it, for
+    zero tokens. You start it; no agent does."""
+    if not maestro.suite(h.root):
+        return StepResult(False, f"No Maestro flows in {maestro.FOLDER}/.")
+    platforms = device_test_platforms(h)
+    platform = platform or (platforms[0] if platforms else "")
+    if platform not in platforms:
+        return StepResult(
+            False, f"This project has no {platform or 'Android or iOS'} app to install."
+        )
+    job, why = device_job(h, platform)
+    if job is None:
+        return StepResult(False, f"The flows did not run: {why}.")
+    try:
+        with file_lock(job.target.lock, f"Maestro flows for {h.root.name}", timeout_s=60, poll_s=2):
+            installed = job.install()
+            if not installed.ok:
+                return StepResult(False, f"The app was not installed: {installed.message}.")
+            run = maestro.run_suite(
+                h.root,
+                job.target.ident,
+                account=str(h.cfg.get("device", {}).get("maestro_account") or ""),
+            )
+    except LockBusy as busy:
+        holder = busy.holder.get("purpose") or "another job"
+        return StepResult(False, f"{job.target.label} is busy ({holder}).")
+    h.log.event("maestro", status=run.status, device=job.target.label)
+    lines = [f"{job.target.label}: {run.message}"]
+    lines += [
+        f"{'✓' if flow.status == 'PASS' else '✗'} {flow.name}"
+        + (f": {flow.message}" if flow.message else "")
+        for flow in run.flows
+    ]
+    return StepResult(run.status == "PASS", "\n".join(lines), run.status, run.as_dict())
+
+
+def proposed_flows(h: Harness) -> tuple[Task | None, list[Path]]:
+    """The Maestro flows the tester wrote in the active task."""
+    task = h.store.active()
+    if task is None:
+        return None, []
+    folder = h.folder(task) / "flows"
+    found = (
+        sorted(p for p in folder.glob("*") if p.suffix in maestro.SUFFIXES)
+        if folder.is_dir()
+        else []
+    )
+    return task, found
 
 
 def device_test_due(h: Harness, task: Task) -> bool:
@@ -1014,6 +1085,7 @@ def _tester_prompt(
     minutes: int,
     tree: str,
     can_type: bool = False,
+    regression: maestro.SuiteRun | None = None,
 ) -> str:
     plan = h.load_json(task, "plan.json") or {}
     criteria = set(evidence.device_criteria(plan))
@@ -1044,11 +1116,34 @@ def _tester_prompt(
         note=f"\nThe user's words for this device test: {note}\n" if note else "",
         changed=stat or "(no file changes)",
         accounts=testaccounts.tester_note(h.root, can_type=can_type),
+        flows=_flows_note(h, installed, folder, regression),
         evidence=str(folder),
         example=str(folder / "settings-dark-mode.png"),
         profiles="If the change touches what the user sees, also check the changed screen "
         f"in dark mode and with a large text size{language}, one screenshot each, when the "
         "device supports it.",
+    )
+
+
+def _flows_note(
+    h: Harness, installed: Installed, folder: Path, regression: maestro.SuiteRun | None
+) -> str:
+    """The Maestro part of the tester's instructions ("" when the project does not use
+    Maestro): the regression result, and the flows to write for each criterion."""
+    if not ((h.root / maestro.FOLDER).is_dir() or maestro.find()):
+        return ""
+    ran = ""
+    if regression is not None and regression.status in ("PASS", "FAIL"):
+        ran = f"\nThe harness ran the saved Maestro flows first. {regression.message}\n"
+    return (
+        f"\n## Maestro flows\n{ran}\n"
+        "For each criterion you checked on the device, also write a Maestro flow that "
+        f"repeats it, so it becomes a regression test: a .yaml file in {folder}, named after "
+        f"the criterion (ac1.yaml), starting with `appId: {installed.app_id}` and `---`. Use "
+        "text and accessibility labels you saw, not coordinates. If the app needs a login, "
+        "write the login steps once as login.yaml and call it with `- runFlow: login.yaml`; "
+        f"type `${{{maestro.USER_VAR}}}` and `${{{maestro.PASSWORD_VAR}}}`, never a real user "
+        "name or password. List the files in flows. Do not run Maestro yourself.\n"
     )
 
 
@@ -1124,7 +1219,7 @@ def _device_test(
         return finish(
             "NOT_RUN",
             not_run + "this project has no Android or iOS app that the harness can build "
-            "(Flutter and React Native come in v0.3).",
+            "(a Flutter or React Native app needs its android/ or ios/ folder).",
         )
     if platform not in platforms:
         return finish(
@@ -1146,13 +1241,21 @@ def _device_test(
                 return finish(
                     "NOT_RUN", f"{not_run}the app was not installed: {installed.message}.", base
                 )
+            regression = None
+            if h.cfg.get("device", {}).get("maestro_regression", True) and maestro.suite(h.root):
+                regression = maestro.run_suite(
+                    h.root,
+                    target.ident,
+                    account=str(h.cfg.get("device", {}).get("maestro_account") or ""),
+                )
+                h.log.event("maestro", task=task.id, status=regression.status)
             work = h.work_dir(task, device_session.ROLE)
             folder = work / "evidence"
             folder.mkdir(parents=True, exist_ok=True)
             started = time.time()
             since = job.clock()
             prompt = _tester_prompt(
-                h, task, job, installed, folder.resolve(), minutes, tree, can_type
+                h, task, job, installed, folder.resolve(), minutes, tree, can_type, regression
             )
             device_session.start(
                 h.root,
@@ -1200,6 +1303,19 @@ def _device_test(
     criteria = evidence.device_criteria(h.load_json(task, "plan.json"))
     crash_lines = [crash.short() for crash in crashes]
     status, reasons = evidence.judge(data, criteria, kept, crash_lines)
+    secrets = [p for a in testaccounts.load(h.root) if (p := testaccounts.password(h.root, a.name))]
+    flows, bad_flows = maestro.collect_flows(
+        [str(f) for f in data.get("flows", [])],
+        folder.resolve(),
+        h.folder(task) / "flows",
+        h.root,
+        secrets,
+    )
+    rejected += bad_flows
+    if regression is not None and regression.status == "FAIL":
+        if status in ("PASS", "PARTIAL"):
+            status = "FAIL"
+        reasons = [regression.message, *reasons]
 
     def shown(files: list[str]) -> list[str]:
         return [kept[name] for name in files if name in kept]
@@ -1217,6 +1333,8 @@ def _device_test(
         "crashes": crash_lines,
         "rejected": rejected,
         "files": list(dict.fromkeys(kept.values())),
+        "flows": flows,
+        "regression": regression.as_dict() if regression is not None else None,
         "tree": tree,
     }
     if status == "PASS":

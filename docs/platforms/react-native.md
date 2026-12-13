@@ -117,8 +117,8 @@ Expo version and how its native folders are made, and on a Mac whether the pods 
 
 ## Limits in v0.3
 
-- Device tests and the smoke launch for React Native apps come with the Maestro part of
-  v0.3.
+- Agent device tests, the smoke launch, crash capture and Maestro flows work for React
+  Native apps: see [device testing](../device-testing.md#flutter-and-react-native).
 - Yarn Plug'n'Play projects (no `node_modules`) are not checked yet: doctor explains how
   to switch to `nodeLinker: node-modules`.
 - Vitest, Detox and other end-to-end tests are not run by the checks.

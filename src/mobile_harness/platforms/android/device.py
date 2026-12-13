@@ -228,13 +228,22 @@ def smoke_launch(
     target, why = choose_target(root, project, cfg)
     if target is None:
         return SmokeResult("SKIPPED", f"Smoke launch skipped: {why}.")
+    return smoke_on(
+        root,
+        target,
+        cfg,
+        lambda: install_app(root, project, cfg, target, timeout_s=timeout_s, install=install),
+    )
+
+
+def smoke_on(root: Path, target: DeviceTarget, cfg: dict[str, Any], install: Any) -> SmokeResult:
+    """Hold the device, install the build (`install()` -> Installed), open the app, wait,
+    and look for a crash. Any app: Android, Flutter or React Native."""
     adb = adb_path(root) or "adb"
     seconds = float(cfg.get("device", {}).get("smoke_seconds", 8))
     try:
         with file_lock(target.lock, f"smoke launch for {root.name}", timeout_s=60, poll_s=2):
-            installed = install_app(
-                root, project, cfg, target, timeout_s=timeout_s, install=install
-            )
+            installed = install()
             if not installed.ok:
                 return SmokeResult("SKIPPED", f"Smoke launch skipped: {installed.message}.")
             app_id = installed.app_id

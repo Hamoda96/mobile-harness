@@ -13,4 +13,7 @@ FLUTTER = {"FLUTTER_SUPPRESS_ANALYTICS": "true", "DASH__SUPPRESS_ANALYTICS": "tr
 # The React Native CLI, npm, TypeScript, ESLint, Prettier and Jest send none.
 JAVASCRIPT = {"EXPO_NO_TELEMETRY": "1", "YARN_ENABLE_TELEMETRY": "0"}
 
-ENV: dict[str, str] = {**FLUTTER, **JAVASCRIPT}
+# Maestro: analytics (any value turns them off) and the new-version check.
+MAESTRO = {"MAESTRO_CLI_NO_ANALYTICS": "1", "MAESTRO_DISABLE_UPDATE_CHECK": "true"}
+
+ENV: dict[str, str] = {**FLUTTER, **JAVASCRIPT, **MAESTRO}
