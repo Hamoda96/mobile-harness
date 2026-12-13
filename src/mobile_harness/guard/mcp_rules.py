@@ -11,10 +11,13 @@ as read-only.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Any
 
+from ..core.device_session import inside
 from ..mcp.catalog import SERVERS, Server, find
 
 READ_WORDS = frozenset(
@@ -295,6 +298,64 @@ class McpTool:
     def writes_files(self) -> bool:
         """With a path argument, the path is checked like a file edit."""
         return not self.read and bool(set(self.words) & FILE_WRITE_WORDS)
+
+
+# agent-device settings that destroy data, whatever the device test allows.
+RISKY_SETTINGS = {
+    "clear-app-state": "It deletes the app's data on the device.",
+    "reset-keychain": "It wipes the simulator's keychain, for every app on it.",
+}
+# agent-device arguments that name a file it writes (a device test keeps them in its
+# evidence folder).
+FILE_ARGUMENTS = ("path", "out", "saveScript")
+
+
+def risky_arguments(tool: McpTool, arguments: dict[str, Any], evidence: str | None = None) -> str:
+    """Why this call asks because of its arguments, or "": a tool can be safe in general
+    and destructive with one argument (agent-device `settings clear-app-state`).
+
+    `evidence`: in a device test, the folder its files must go to."""
+    known = tool.known
+    if known is None or known.name != "agent-device":
+        return ""
+    return _agent_device_risk(known, tool.tool, arguments, evidence)
+
+
+def _agent_device_risk(
+    known: Server, command: str, arguments: dict[str, Any], evidence: str | None
+) -> str:
+    if command in known.ask_tools:
+        return known.ask_tools[command]
+    if command == "settings":
+        setting = str(arguments.get("setting", "")).lower()
+        if setting in RISKY_SETTINGS:
+            return RISKY_SETTINGS[setting]
+    if evidence is not None:
+        for key in FILE_ARGUMENTS:
+            value = arguments.get(key)
+            if isinstance(value, str) and value.strip() and not inside(value, evidence):
+                return f"It writes {value}, outside the device test's evidence folder."
+    if command != "batch":
+        return ""
+    steps: Any = arguments.get("steps")
+    if isinstance(steps, str):
+        try:
+            steps = json.loads(steps)
+        except ValueError:
+            return "Its steps could not be read."
+    if not isinstance(steps, list):
+        return "Its steps could not be read." if steps is not None else ""
+    for step in steps:
+        name = str(step.get("command", "")) if isinstance(step, dict) else ""
+        given = step.get("input") if isinstance(step, dict) else None
+        if name == "batch" or name not in known.device_tools | known.read_tools | set(
+            known.ask_tools
+        ):
+            return f"One of its steps ({name or 'unnamed'}) is not a known device command."
+        reason = _agent_device_risk(known, name, given if isinstance(given, dict) else {}, evidence)
+        if reason:
+            return f"One of its steps ({name}): {reason}"
+    return ""
 
 
 def words(name: str) -> tuple[str, ...]:

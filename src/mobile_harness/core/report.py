@@ -9,6 +9,14 @@ from .ledger import Usage
 from .tasks import Task, TaskType
 
 ICON = {"verified": "✓", "unverified": "⚠", "failed": "✗"}
+CHECK_ICON = {"passed": "✓", "could_not_check": "⚠", "failed": "✗"}
+DEVICE_STATUS = {
+    "PASS": "PASS",
+    "FAIL": "FAIL",
+    "PARTIAL": "PARTIAL (not everything was shown)",
+    "NOT_RUN": "did not run",
+    "STOPPED": "stopped by you",
+}
 
 
 def questions(task: Task, data: dict[str, Any], max_rounds: int) -> str:
@@ -53,6 +61,42 @@ def findings_text(findings: list[Finding], limit: int = 15) -> str:
     return "\n".join(lines)
 
 
+def device_test_text(data: dict[str, Any], current_tree: str) -> str:
+    """An agent's device test: the core's verdict, each check with its files, the issues."""
+    status = str(data.get("status", "?"))
+    where = data.get("device") or data.get("platform") or "a device"
+    by = f"{data['provider']}, " if data.get("provider") else ""
+    stale = data.get("tree") and data["tree"] != current_tree
+    lines = [
+        f"Device test ({by}{where}): {DEVICE_STATUS.get(status, status)}"
+        + (" (files changed after this test)" if stale else "")
+    ]
+    if data.get("summary"):
+        lines.append(str(data["summary"]))
+    lines += [f"- {reason}" for reason in data.get("reasons", [])]
+    for check in data.get("checks", []):
+        icon = CHECK_ICON.get(check.get("result"), "⚠")
+        ac = f"AC{check['ac']}. " if check.get("ac") is not None else ""
+        files = ", ".join(check.get("evidence", [])) or "no file"
+        lines.append(f"{icon} {ac}{check.get('what', '')}: {files}")
+    for issue in data.get("issues", []):
+        files = ", ".join(issue.get("evidence", []))
+        lines.append(
+            f"- [{issue.get('severity')}] {issue.get('problem')} (steps: {issue.get('steps')})"
+            + (f" {files}" if files else "")
+        )
+    if data.get("crashes"):
+        lines.append(f"The app crashed during the test: {data['crashes'][0]}")
+    if data.get("rejected"):
+        lines.append("Not kept as evidence: " + "; ".join(data["rejected"][:5]))
+    if status in ("PASS", "FAIL", "PARTIAL") and data.get("restored") is False:
+        lines.append(
+            "The tester may have left a device setting changed (dark mode, text size or "
+            "language): check the device."
+        )
+    return "\n".join(lines)
+
+
 def tokens(usage: Usage) -> str:
     text = f"{usage.billable_tokens:,} tokens"
     if usage.cache_read_tokens:
@@ -74,6 +118,7 @@ def review_pack(
     current_tree: str,
     commit_message: str | None = None,
     crashes: list[Any] | None = None,
+    device: dict[str, Any] | None = None,
 ) -> str:
     lines = [f"Review pack: task {task.id}, {task.title} ({task.type}, size {task.size})", ""]
     if plan_data and plan_data.get("you_asked"):
@@ -123,6 +168,8 @@ def review_pack(
                 f"- [{f['severity']}] {f['file']}:{f.get('line') or '?'} {f['problem']}"
                 for f in qa_data["findings"]
             ]
+    if device:
+        lines += ["", device_test_text(device, current_tree)]
     shown = [f for f in findings if f.severity != Severity.INFO]
     if shown:
         lines += ["", "Detector findings:", findings_text(shown)]
@@ -142,12 +189,13 @@ def review_pack(
     elif crashes is not None:
         lines.append("Crashes on the device since the change was ready: none.")
     if task.verified_by:
-        lines.append(f"Device test: {task.verified_by}.")
+        lines.append(f"Tested on a device by: {task.verified_by}.")
     else:
         lines += [
             "",
-            "Device test: not yet. Ask the user to try it on a device, then record it "
-            "with `mobile-harness task tested --by user` (or agent, not_tested).",
+            "Tested on a device: not yet. Ask the user to try it on a device, then record it "
+            "with `mobile-harness task tested --by user` (or not_tested). If they ask an "
+            "agent to try it: `mobile-harness task device-test --note -`.",
         ]
     if commit_message:
         lines += ["", f"Suggested commit message (the project's style): {commit_message}"]

@@ -36,14 +36,18 @@ Optional for this project:
 | Server | From | Platforms | When |
 |---|---|---|---|
 | `MobileBuildMCP` | [getsentry/MobileBuildMCP](https://github.com/getsentry/MobileBuildMCP) (Sentry, MIT), formerly XcodeBuildMCP | iOS, on a Mac with Node.js | core |
+| `agent-device` | [callstack/agent-device](https://github.com/callstack/agent-device) (Callstack, MIT) | Android, iOS, Kotlin Multiplatform, with Node.js 22.12 or newer | core: [device tests](device-testing.md) |
 | `xcode` | [Xcode's own MCP server](https://developer.apple.com/documentation/xcode/giving-external-agents-access-to-xcode) (`xcrun mcpbridge`, Apple) | iOS, Xcode 26.3 or newer | optional |
 | `kotlinlang` | [the Kotlin documentation server](https://github.com/Kotlin/kotlin-agent-skills#kotlin-documentation-mcp-server) (JetBrains) | Android, Kotlin Multiplatform | optional |
 | `linear` | [Linear's MCP server](https://linear.app/docs/mcp) (remote, OAuth) | every platform: a ticket tracker | `mobile-harness tickets` |
 | `atlassian` | [Atlassian Rovo MCP](https://github.com/atlassian/atlassian-mcp-server) (remote, OAuth), Jira and Confluence Cloud | every platform: a ticket tracker | `mobile-harness tickets` |
 
-- Every server is pinned: `npx -y mobilebuildmcp@2.7.1 mcp`, never `@latest`. A newer
-  version comes with a new mobile-harness release, after its tools are reviewed again.
-- Telemetry is off: MobileBuildMCP runs with `MOBILEBUILDMCP_SENTRY_DISABLED=true`.
+- Every server is pinned: `npx -y mobilebuildmcp@2.7.1 mcp`, `npx -y agent-device@0.22.4 mcp`,
+  never `@latest`. A newer version comes with a new mobile-harness release, after its
+  tools are reviewed again.
+- Telemetry is off: MobileBuildMCP runs with `MOBILEBUILDMCP_SENTRY_DISABLED=true`, and
+  agent-device with its update check off (`AGENT_DEVICE_NO_UPDATE_NOTIFIER=1`); it sends
+  nothing else, and its paid cloud is not used.
 - The names are the ones the publishers' own docs use (`MobileBuildMCP`, `xcode`,
   `kotlinlang`). A server you already added yourself, under that name or an old one such as
   `XcodeBuildMCP`, is found and left alone instead of being added twice.
@@ -51,8 +55,7 @@ Optional for this project:
 - The `xcode` server needs Xcode open with the project, and Xcode > Settings >
   Intelligence > "Allow External Agents to Use Xcode Tools".
 - Codex gets longer timeouts for builds (`tool_timeout_sec = 600`), as Sentry advises.
-- Flutter, React Native and device-testing servers come with their own parts of the
-  roadmap.
+- Flutter and React Native servers come with v0.3.
 
 ## Commands
 
@@ -104,8 +107,8 @@ The guard checks every MCP tool call in all three CLIs, whatever the server:
 - **Files follow the file rules.** A tool that writes a file, such as Xcode's
   `XcodeWrite`, gets the same checks as an agent's own edits: no secrets, no guard
   files, no `project.pbxproj` by hand, nothing for read-only roles.
-- **Catalog tools are known by name.** Every tool of the pinned MobileBuildMCP version is
-  listed as read, build, device or ask. For other servers the guard reads the words of
+- **Catalog tools are known by name.** Every tool of the pinned MobileBuildMCP and
+  agent-device versions is listed as read, build, device or ask. For other servers the guard reads the words of
   the tool's name, and when in doubt it does not count a tool as read-only.
 
 Antigravity calls most MCP tools through one tool, `call_mcp_tool`, with the server and
@@ -116,5 +119,7 @@ the catalog servers without a prompt: reading tools for every role, and build an
 tools for the Implementer. Device tools are never on that list, and neither are the
 ticket trackers: the Lead reads the ticket and gives the team its text.
 
-Each device action asks on its own for now. A device-testing session you approve once
-comes with agent device testing, later in v0.2.
+Outside a device test, each device action asks on its own. A [device test](device-testing.md)
+you ask for covers its tester agent's taps, screenshots and recordings, and nothing else:
+removing an app, wiping its data, installing anything, and saving a file outside the
+test's evidence folder are still refused.

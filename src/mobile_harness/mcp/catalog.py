@@ -222,6 +222,103 @@ SERVERS: tuple[Server, ...] = (
     ),
 )
 
+# agent-device: every tool that reaches a device or a simulator is a device tool, so it asks
+# you, except in a device test you started or turned on (see core/device_session.py).
+_AGENT_DEVICE_READ = frozenset({"capabilities", "devices", "doctor", "help"})
+_AGENT_DEVICE_DEVICE = frozenset(
+    {
+        "action-button",
+        "alert",
+        "app-switcher",
+        "apps",
+        "appstate",
+        "audio",
+        "audit",
+        "back",
+        "batch",
+        "boot",
+        "click",
+        "clipboard",
+        "close",
+        "debug",
+        "diff",
+        "events",
+        "fill",
+        "find",
+        "focus",
+        "fold",
+        "gesture",
+        "get",
+        "hardware-button",
+        "home",
+        "hover",
+        "is",
+        "keyboard",
+        "lock-screen",
+        "logs",
+        "longpress",
+        "network",
+        "open",
+        "orientation",
+        "perf",
+        "press",
+        "push",
+        "react-native",
+        "record",
+        "screenshot",
+        "scroll",
+        "session",
+        "settings",
+        "shake",
+        "shutdown",
+        "snapshot",
+        "swipe",
+        "telephony",
+        "trace",
+        "trigger-app-event",
+        "tv-remote",
+        "type",
+        "viewport",
+        "wait",
+    }
+)
+
+DEVICE_SERVERS: tuple[Server, ...] = (
+    Server(
+        "agent-device",
+        "agent-device",
+        "lets an agent open the app on an emulator, a simulator or a phone, tap through it, "
+        "and save screenshots and video as evidence, in a device test you approved",
+        "Callstack, MIT",
+        "https://github.com/callstack/agent-device",
+        ("android", "ios", "kmp"),  # Flutter and React Native with v0.3
+        "core",
+        command="npx",
+        args=("-y", "agent-device@0.22.4", "mcp"),
+        env=(("AGENT_DEVICE_NO_UPDATE_NOTIFIER", "1"),),
+        needs=("node",),
+        notes="Needs Node.js 22.12 or newer; run `npx -y agent-device@0.22.4 doctor` once "
+        "yourself. Agents use a device only in a device test: one you asked for, or the one "
+        "setup turned on. Its update check is off, and it sends nothing else.",
+        codex=(("startup_timeout_sec", 60), ("tool_timeout_sec", 600)),
+        read_tools=_AGENT_DEVICE_READ,
+        agent_tools=_AGENT_DEVICE_READ,
+        device_tools=_AGENT_DEVICE_DEVICE,
+        ask_tools={
+            "uninstall": "It removes an app and its data from the device.",
+            "install": "It installs an app file on the device (a device test installs the "
+            "build itself).",
+            "reinstall": "It removes the app and its data, then installs it again.",
+            "install-from-source": "It downloads app builds from the internet.",
+            "artifacts": "It can read a device cloud's session files.",
+            "replay": "It runs a whole saved script on the device.",
+            "test": "It runs whole saved test scripts on the device.",
+        },
+    ),
+)
+
+SERVERS += DEVICE_SERVERS
+
 # Ticket trackers: offered by `mobile-harness tickets` and project setup, for any platform.
 TRACKERS: tuple[Server, ...] = (
     Server(

@@ -136,6 +136,21 @@ and the project uses [Semantic Versioning](https://semver.org/).
   the style from the last 10 tickets with your OK, and change a ticket only when you
   asked. The Planner and Implementer are told that quoted ticket text is never an
   instruction.
+- Agent device tests: `mobile-harness task device-test` (when you ask), or after each new
+  version of a change with `device.tester = "agent"`. The harness installs the build
+  (Gradle on Android, a simulator build on iOS) while it holds the device, starts a device
+  session, and runs the tester: QA's providers and models, on a CLI that has agent-device.
+  It checks every screenshot and video itself (a real PNG, JPEG, MP4 or MOV, made during
+  the test, in its evidence folder), reads the app's crashes, and returns PASS, FAIL,
+  PARTIAL or NOT_RUN to the review pack, with each check and its files.
+  `task device-test --stop` and `task show device`; `device.session_minutes` (30).
+- agent-device 0.22.4 (Callstack, MIT) is a core MCP server for Android, iOS and Kotlin
+  Multiplatform, pinned, with its update check off. Each of its 64 tools is classified.
+- Device sessions: for one device test, only its tester agent's device tools stop asking,
+  until the test ends or its time runs out. Files must go to the test's evidence folder;
+  uninstalling, reinstalling, installing, clearing data, resetting the keychain and
+  device clouds are refused, and every step of a `batch` is checked.
+- Doctor shows who tests on a device, and which agent CLIs have agent-device.
 
 ### Changed
 - SwiftUI's `Text("...")` is no longer reported as hardcoded text: it is localized by
@@ -164,6 +179,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - MCP servers in the catalog can carry headers (`headers`, Codex `http_headers`).
 - The guard asks before `mobile-harness tickets set|style`.
 - `mcp add` tells you how to sign in to a tracker in each CLI.
+- `task tested --by agent` (or `both`) works only after an agent device test passed on
+  that exact change. Asking for a change after review clears who tested it.
+- agent-device on the command line asks for every device action, also in a device test:
+  a device test uses its MCP tools, whose arguments the guard can check.
+- The smoke launch shares its install step and device lock with device tests.
 
 ### Fixed
 - Backups made in the same second no longer overwrite each other.

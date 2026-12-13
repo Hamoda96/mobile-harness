@@ -241,6 +241,7 @@ def project_checks(start: Path | None = None) -> list[Line]:
     ]
     if "android" in detection.platforms:
         lines += device_checks(root, cfg)
+    lines += device_test_checks(root, cfg)
     lines += coexistence_checks(root, cfg)
     return lines
 
@@ -301,6 +302,29 @@ def device_checks(root: Path, cfg: dict) -> list[Line]:
             Line(None, "device", f"{why}; {label} will be skipped until one is", "Connect one.")
         ]
     return [Line(True, "device", f"{found.label} ({found.serial}) for {label}")]
+
+
+def device_test_checks(root: Path, cfg: dict) -> list[Line]:
+    """Who tries a finished change on a device, and whether an agent can."""
+    tester = cfg.get("device", {}).get("tester", "user")
+    clis = mcp.device_test_clis(root)
+    if tester == "agent" and not clis:
+        return [
+            Line(
+                False,
+                "device test",
+                "device.tester is agent, but agent-device is not set up",
+                "mobile-harness mcp add agent-device",
+            )
+        ]
+    if not clis:
+        return []
+    who = (
+        "an agent, after each change"
+        if tester == "agent"
+        else "you; an agent only when you ask for it"
+    )
+    return [Line(True, "device test", f"{who} (agent-device for {', '.join(clis)})")]
 
 
 def architecture_checks(platforms: list[str], cfg: dict) -> list[Line]:

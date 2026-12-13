@@ -15,13 +15,15 @@ from pathlib import Path
 from typing import Any
 
 from ..config.schema import DEFAULT_GENERATED, DEFAULT_PROTECTED, DEFAULT_SECRETS
+from ..core import device_session
 from ..paths import PROJECT_DIRNAME
 from . import mcp_rules
 from .commands import Segment, parse
 from .globs import matches, normalize
 
-READ_ONLY_ROLES = frozenset({"planner", "qa"})
-SUBAGENT_ROLES = frozenset({"planner", "implementer", "qa"})
+# The tester changes no file: it only uses a device, in a device test you approved.
+READ_ONLY_ROLES = frozenset({"planner", "qa", "tester"})
+SUBAGENT_ROLES = frozenset({"planner", "implementer", "qa", "tester"})
 
 # Files that configure the agents and their hooks. An agent that edits these could
 # switch the guard off, so they are managed only by `mobile-harness rules sync`.
@@ -118,7 +120,40 @@ ASK_WORDS = (
     "distribute",
 )
 WRITERS = {"sed", "perl", "tee", "cp", "mv", "rm", "truncate", "ln", "install", "dd", "rsync"}
-DEVICE_TOOLS = {"maestro", "agent-device"}
+DEVICE_TOOLS = {"maestro"}
+# agent-device on the command line (the tester uses its MCP tools; these rules match them).
+AGENT_DEVICE_COMMANDS = frozenset(
+    {
+        "action-button", "alert", "app-switcher", "apps", "appstate", "artifacts", "audio",
+        "audit", "auth", "back", "batch", "boot", "capabilities", "cdp", "click", "clipboard",
+        "close", "connect", "connection", "daemon", "debug", "device", "devices", "diff",
+        "disconnect", "doctor", "events", "fill", "find", "focus", "fold", "gesture", "get",
+        "hardware-button", "help", "home", "hover", "install", "install-from-source", "is",
+        "keyboard", "lock-screen", "logs", "longpress", "mcp", "metro", "network", "open",
+        "orientation", "perf", "plugins", "prepare", "press", "proxy", "push",
+        "react-devtools", "react-native", "record", "reinstall", "replay", "screenshot",
+        "scroll", "session", "settings", "shake", "shutdown", "snapshot", "swipe", "takeover",
+        "telephony", "test", "trace", "trigger-app-event", "tv-remote", "type", "uninstall",
+        "viewport", "wait", "web",
+    }
+)  # fmt: skip
+AGENT_DEVICE_READ = frozenset({"help", "capabilities", "devices", "doctor"})
+AGENT_DEVICE_READ_PAIRS = frozenset(
+    {("device", "status"), ("daemon", "status"), ("session", "list")}
+)
+AGENT_DEVICE_OUTSIDE = frozenset(
+    {"auth", "connect", "connection", "disconnect", "plugins", "proxy", "takeover", "artifacts"}
+)
+AGENT_DEVICE_ASK = {
+    "uninstall": "It removes an app and its data from the device.",
+    "reinstall": "It removes the app and its data, then installs it again.",
+    "install-from-source": "It downloads app builds from the internet.",
+    "replay": "It runs a whole saved script on the device.",
+    "test": "It runs whole saved test scripts on the device.",
+    "batch": "It runs several device commands at once.",
+    "clear-app-state": "It deletes the app's data on the device.",
+    "reset-keychain": "It wipes the simulator's keychain, for every app on it.",
+}
 CLOUD_TOOLS = {"gcloud", "aws", "az", "kubectl", "terraform", "helm", "pulumi", "heroku", "vercel"}
 SAFE_FASTLANE = {"lanes", "list", "--version", "-v", "env", "test", "tests", "lint", "scan"}
 SAFE_NPX = {"expo", "react-native", "jest", "tsc", "eslint", "prettier", "detox", "pod-install"}
@@ -168,15 +203,23 @@ HARNESS_ASK = {
     "rollback": "Rolling back undoes the agents' changes. It needs your approval.",
     "waive": "Accepting a failed check or review needs your approval.",
     "budget": "Raising the token budget needs your approval.",
+    "device-test": "An agent will use your device or simulator (taps, screenshots, installs).",
 }
 
 
 class Policy:
-    def __init__(self, root: Path, cfg: dict[str, Any] | None = None, role: str = "lead") -> None:
+    def __init__(
+        self,
+        root: Path,
+        cfg: dict[str, Any] | None = None,
+        role: str = "lead",
+        task: str | None = None,
+    ) -> None:
         cfg = cfg or {}
         paths = cfg.get("paths", {})
         self.root = root.resolve()
         self.role = role
+        self.task = task  # the task a team agent works on (MOBILE_HARNESS_TASK)
         self.secrets = list(paths.get("secrets", DEFAULT_SECRETS))
         self.protected = list(paths.get("protected", DEFAULT_PROTECTED))
         self.generated = list(paths.get("generated", DEFAULT_GENERATED))
@@ -386,6 +429,8 @@ class Policy:
             and any(a in ("install", "launch", "erase", "boot", "uninstall") for a in lowered)
         ):
             return _ask("Agents use simulators only when you ask.", "command", raw)
+        if program == "agent-device":
+            return self._agent_device(lowered, raw)
         if program in DEVICE_TOOLS:
             return _ask("Agents use devices only when you ask.", "command", raw)
         if program == "android" and lowered[:1] == ["skills"] and lowered[1:2] != ["list"]:
@@ -399,6 +444,31 @@ class Policy:
                 "Changing an agent CLI's plugins or tools needs your approval.", "command", raw
             )
         return ALLOW
+
+    def _agent_device(self, args: list[str], raw: str) -> Decision:
+        words = [a for a in args if not a.startswith("-")]
+        commands = [w for w in words if w in AGENT_DEVICE_COMMANDS]
+        if "mcp" in commands:
+            return _deny("Only the agent CLIs start MCP servers.")
+        if outside := [w for w in commands if w in AGENT_DEVICE_OUTSIDE]:
+            return _ask(
+                f"`agent-device {outside[0]}` reaches a device cloud or another computer.",
+                "command",
+                raw,
+            )
+        for word in words:
+            if word in AGENT_DEVICE_ASK:
+                return _ask(AGENT_DEVICE_ASK[word], "command", raw)
+        only_reads = all(c in AGENT_DEVICE_READ for c in commands)
+        read_pair = tuple(words[:2]) in AGENT_DEVICE_READ_PAIRS and not [
+            w for w in words[2:] if w in AGENT_DEVICE_COMMANDS
+        ]
+        releasing = ("device", "release") in zip(words, words[1:], strict=False)
+        if (only_reads or read_pair) and not releasing:
+            return ALLOW
+        # A device test goes through agent-device's MCP tools, whose arguments the guard
+        # can check; on the command line every device command asks.
+        return _ask("Agents use devices only when you ask.", "command", raw)
 
     def _harness(self, args: list[str]) -> Decision:
         words = [a for a in args if not a.startswith("-") and a not in ("-m", "mobile_harness")]
@@ -431,6 +501,7 @@ class Policy:
         if sub == "task" and action in HARNESS_ASK:
             needs = action != "close" or any(a in ("--commit", "-m", "--message") for a in args)
             needs = needs and not (action == "rollback" and "--dry-run" in args)
+            needs = needs and not (action == "device-test" and "--stop" in args)
             if needs:
                 return _ask(HARNESS_ASK[action], "command", raw)
         if sub == "skills" and action in ("add", "update", "remove"):
@@ -543,10 +614,23 @@ class Policy:
 
     # ---- MCP tools ---------------------------------------------------------------------
 
-    def check_mcp(self, tool_name: str) -> Decision:
+    def check_mcp(self, tool_name: str, arguments: dict[str, Any] | None = None) -> Decision:
         tool = mcp_rules.parse(tool_name, self.connections)
-        if self.role in READ_ONLY_ROLES and not tool.read:
+        # A device test you approved covers its tester: its taps do not ask one by one.
+        session = device_session.for_agent(self.root, self.role, self.task)
+        evidence = session.evidence if session is not None else None
+        risky = mcp_rules.risky_arguments(tool, arguments or {}, evidence)
+        granted = tool.device and not risky and session is not None
+        if self.role in READ_ONLY_ROLES and not tool.read and not granted:
+            if session is not None and risky:
+                return _deny(f"{tool_name}: {risky} A device test cannot ask you, so no.")
+            if self.role == device_session.ROLE and tool.device:
+                return _deny(f"{tool_name}: the device test is over, or it never started.")
             return _deny(f"The {self.role} role is read-only, and {tool_name} may change things.")
+        if risky:
+            return _ask(f"{tool_name}: {risky}", "mcp", tool_name)
+        if granted:
+            return ALLOW
         if tool.device:
             return _ask(
                 f"{tool_name}: agents use devices and simulators only when you ask.",

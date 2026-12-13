@@ -223,7 +223,9 @@ class DoctorTests(TempHomeTestCase):
 
     def test_lines(self) -> None:
         lines = mcp.doctor_lines(self.root, ["ios"], ALL)
-        self.assertEqual(lines, [(None, "recommended, not added: MobileBuildMCP", mock.ANY)])
+        self.assertEqual(
+            lines, [(None, "recommended, not added: MobileBuildMCP, agent-device", mock.ANY)]
+        )
         mcp.apply(self.root, mcp.plan(self.root, [BUILD], [], ALL))
         (self.root / ".mcp.json").write_text("{}", encoding="utf-8")  # another tool rewrote it
         lines = mcp.doctor_lines(self.root, ["ios"], ALL)
@@ -401,12 +403,12 @@ class CliTests(TempHomeTestCase):
         self.assertFalse((self.root / ".mcp.json").exists())
         code, text = self.run_cli("mcp", "add", "--recommended", "--yes")
         self.assertEqual(code, 0, text)
-        self.assertIn("✓ .mcp.json: added MobileBuildMCP", text)
+        self.assertIn("✓ .mcp.json: added MobileBuildMCP, added agent-device", text)
         self.assertIn("Start a new agent session", text)
         code, text = self.run_cli("mcp", "check")
         self.assertEqual(code, 0, text)
-        self.assertIn("added for claude, codex, agy: MobileBuildMCP", text)
-        code, text = self.run_cli("mcp", "remove", "MobileBuildMCP", "--yes")
+        self.assertIn("added for claude, codex, agy: MobileBuildMCP, agent-device", text)
+        code, text = self.run_cli("mcp", "remove", "MobileBuildMCP", "agent-device", "--yes")
         self.assertEqual(code, 0, text)
         self.assertFalse((self.root / ".mcp.json").exists())
 
@@ -445,7 +447,7 @@ class WizardTests(TempHomeTestCase):
             self.assertIn("Later: mobile-harness mcp add --recommended", said[-1])
             self.assertFalse((root / ".mcp.json").exists())
             wizard._mcp(prompter, root, cfg)
-        self.assertIn("  .mcp.json: added MobileBuildMCP", said)
+        self.assertIn("  .mcp.json: added MobileBuildMCP, agent-device", said)
         self.assertTrue((root / ".mcp.json").exists())
         said.clear()
         with mock.patch.object(mcp, "missing_needs", return_value=["it runs only on a Mac"]):

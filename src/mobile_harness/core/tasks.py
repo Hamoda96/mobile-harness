@@ -32,6 +32,7 @@ class State(StrEnum):
     QA = "qa"
     QA_FAILED = "qa_failed"
     REVIEW_READY = "review_ready"
+    DEVICE_TEST = "device_test"  # an agent tries the finished change on a device
     CHANGE_REQUESTED = "change_requested"
     BLOCKED = "blocked"
     CLOSED = "closed"
@@ -66,7 +67,11 @@ TRANSITIONS: dict[State, frozenset[State]] = {
     State.CHECKING: frozenset({State.IMPLEMENTING, State.QA, State.REVIEW_READY, State.BLOCKED}),
     State.QA: frozenset({State.REVIEW_READY, State.QA_FAILED, State.BLOCKED}),
     State.QA_FAILED: frozenset({State.IMPLEMENTING, State.BLOCKED, State.REVIEW_READY}),
-    State.REVIEW_READY: frozenset({State.CLOSED, State.CHANGE_REQUESTED, State.CHECKING}),
+    State.REVIEW_READY: frozenset(
+        {State.CLOSED, State.CHANGE_REQUESTED, State.CHECKING, State.DEVICE_TEST}
+    ),
+    # A device test always ends back at review, whatever it found: the user decides.
+    State.DEVICE_TEST: frozenset({State.REVIEW_READY}),
     State.CHANGE_REQUESTED: frozenset({State.IMPLEMENTING, State.PLANNING, State.BLOCKED}),
     State.BLOCKED: frozenset(
         {State.PLANNING, State.IMPLEMENTING, State.CHECKING, State.QA, State.REVIEW_READY}
@@ -135,6 +140,7 @@ class Task:
     blocked_from: State | None = None
     blocked_reason: str | None = None
     verified_by: str | None = None
+    device_request: dict[str, Any] | None = None  # the device test asked for: why, note
 
     # ---- serialisation -------------------------------------------------------------
 
@@ -219,6 +225,8 @@ def check_transition(task: Task, target: State, limits: Limits, *, tree: str | N
         )
     if target == State.APPROVED:
         _check_receipt(task, "plan_check", None, frozenset({"PASS"}))
+    if target == State.DEVICE_TEST and task.type in (TaskType.REVIEW, TaskType.QUESTION):
+        raise TaskError(f"A {task.type} task has no app change to try on a device.")
     fixing_build = current == State.CHECKING and target == State.IMPLEMENTING
     if fixing_build and task.counters["build_fix_attempts"] >= limits.build_fix_attempts:
         raise TaskError(

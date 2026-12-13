@@ -67,6 +67,7 @@ PATCH_FILE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move
 class Action:
     kind: str  # read | edit | command | mcp
     target: str
+    arguments: dict[str, Any] | None = None  # an MCP tool's arguments
 
 
 def _strings(node: Any) -> Iterator[str]:
@@ -148,7 +149,7 @@ def extract_actions(event: dict[str, Any]) -> list[Action]:
     is_mcp = tool.startswith(("mcp__", "mcp_")) or tool == "call_mcp_tool"
     mcp_tool = mcp_rules.parse(tool) if is_mcp else None
     if mcp_tool is not None:
-        actions.append(Action("mcp", tool))
+        actions.append(Action("mcp", tool, tool_input))
 
     for text in _strings(tool_input):
         if "*** Begin Patch" in text:
@@ -188,7 +189,7 @@ def decide(policy: Policy, actions: list[Action], event: dict[str, Any]) -> Deci
         elif action.kind == "command":
             decisions.append(policy.check_command(action.target))
         elif action.kind == "mcp":
-            decisions.append(policy.check_mcp(action.target))
+            decisions.append(policy.check_mcp(action.target, action.arguments))
     # Whatever the tool, an argument that names a secret file is refused. File contents
     # being written are skipped: a .gitignore may mention local.properties.
     for text in _argument_strings(tool_call(event)[1]):
@@ -274,7 +275,7 @@ def run_hook(cli: str, stdin_text: str, env: dict[str, str] | None = None) -> tu
         cfg = config.effective(config.load_global(), config.load_project(paths))
     except Exception:  # a broken config must not switch the guard off
         cfg = deep_merge(DEFAULT_GLOBAL, DEFAULT_PROJECT)
-    policy = Policy(root, cfg, role)
+    policy = Policy(root, cfg, role, env.get("MOBILE_HARNESS_TASK"))
     tool, _ = tool_call(event)
     if not tool:
         message = "mobile-harness guard could not find the tool in the call; blocked to be safe."

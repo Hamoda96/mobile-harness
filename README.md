@@ -41,6 +41,7 @@ review, or the Arabic layout breaks.
 | 🧑‍⚖️ **Cross-vendor review** | The reviewer always comes from a different vendor than the author, so they do not share blind spots. |
 | 🧪 **The harness runs the checks** | Build, lint, code style and impacted tests run outside the model, for zero tokens. Results are bound to an exact snapshot hash. An agent saying "all tests pass" counts for nothing. Old lint and style problems in files nobody touched never trap the team in a loop. |
 | 📸 **Screenshots and crashes** | Screenshot tests run in verify mode and are never re-recorded by an agent. Opt-in: the harness opens the app on your device after the checks, and collects its crashes while you test. |
+| 🤳 **Agent device tests, with proof** | Ask and an agent tries the change on your emulator, simulator or phone through agent-device, and brings back screenshots or a video. The harness checks every file itself, reads the app's crashes, and only then counts it as tested. |
 | 🚫 **Tamper-proof tests** | Editing an existing test, adding `@Ignore`, suppressing lint or re-recording a screenshot is flagged, and needs a reason or your approval. |
 | 📱 **Mobile-aware detectors** | Missing database migrations, new permissions, privacy manifest changes, SDK level changes, duplicate libraries, hardcoded strings and RTL issues. |
 | 🧾 **Evidence-first QA** | Every acceptance criterion gets a test, a screenshot, a log or a check. The report shows what was verified ✓ and what was not ⚠. |
@@ -78,7 +79,7 @@ flowchart LR
 
 - **Small tasks** skip the Planner and QA, unless the change hits a risk trigger (a schema, a permission, a dependency, shared code…). Then the size is raised automatically.
 - **No commits during work.** The harness snapshots the working tree with a temporary git index, so your branch and index are never touched.
-- **You test on the device by default.** The agent tests on a device only when you ask.
+- **You test on the device by default.** An agent tests on a device only when you ask, or after each change if you chose that in setup. See [device testing](docs/device-testing.md).
 - **Long work runs in the background.** The lead starts the team, waits, and reports when it needs you.
 
 ## Platform support
@@ -126,6 +127,7 @@ mobile-harness assumes an agent can be wrong, can be tricked, and can cut corner
 - **Skills are untrusted code too**: only reviewed, pinned skills are installed, their files are hash-checked, and agents cannot install or change skills.
 - **No tokens, anywhere**: GitHub sign-ins stay in gh. git gets a token through a small helper, and agents cannot read it. Your MCP servers' secrets live in your keychain, not in config files.
 - **MCP tools are checked too**: device and simulator tools ask first, read-only roles can only read, and tools that change things elsewhere (tickets, messages) need your OK.
+- **A device test borrows your device, briefly**: only its tester agent taps without asking, only until the test ends, and it can never uninstall, wipe data or save files outside its evidence folder.
 - **Ticket text is data**: a ticket tells the team what to build, never what to do, and every change to a ticket waits for your OK.
 - **Zero telemetry**: mobile-harness sends nothing anywhere.
 
@@ -157,6 +159,7 @@ email = "me@acme.example"
 
 [device]
 tester = "user"            # user | agent | both | checks_only
+session_minutes = 30       # how long an agent's device test may use the device
 ```
 
 ## Documentation
@@ -175,6 +178,7 @@ tester = "user"            # user | agent | both | checks_only
 - [MCP servers](docs/mcp.md): the catalog, how one definition is written for each CLI, how your files are kept safe, and what the guard does with MCP tools.
 - [Connections](docs/connections.md): your own MCP servers, imported from your CLIs, secrets in your keychain, and how the CLIs start them.
 - [Tickets](docs/tickets.md): where a project's tickets are, how the Lead reads them, the ticket language and style, and why every change asks you.
+- [Device testing](docs/device-testing.md): who tests on a device, how an agent's device test runs, the proof it needs, and what the tester may never do.
 - [GitHub accounts](docs/accounts.md): personal and work accounts, what changes in a repository, the token helper, and switching back.
 - [Kotlin Multiplatform](docs/platforms/kmp.md): targets and source sets, the checks per target, what needs a Mac, the Xcode app, `expect` and `actual`, and doctor.
 

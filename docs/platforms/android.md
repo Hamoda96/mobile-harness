@@ -116,6 +116,11 @@ use a device or an emulator unless you ask, and the guard asks you before an age
 `adb`. The smoke launch and crash capture above are the harness's own zero-token steps,
 and only run when you turn them on.
 
+When you ask, an agent tries the change on your device or emulator through agent-device
+and brings back screenshots: see [device testing](../device-testing.md). The harness
+installs the build with Gradle's install task first, on the device that `device.serial`
+names (or the only one connected), and reads the app's crashes during the test.
+
 ## Limits in v0.1
 
 - Instrumented tests (`connectedAndroidTest`) are not run automatically.

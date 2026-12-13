@@ -106,6 +106,12 @@ def cmd_task(args: argparse.Namespace) -> int:
         )
     elif action == "include-edits":
         result = flow.include_edits(h)
+    elif action == "device-test":
+        if args.stop:
+            result = flow.stop_device_test(h)
+        else:
+            note = _text_arg(args.note) if args.note is not None else ""
+            result = flow.request_device_test(h, note, args.platform or "")
     elif action == "history":
         text = h.paths.history.read_text(encoding="utf-8") if h.paths.history.exists() else ""
         result = flow.StepResult(True, text.strip() or "No finished tasks yet.")
@@ -131,6 +137,13 @@ def _show(h: flow.Harness, what: str) -> flow.StepResult:
 
         data = json.loads(files[-1].read_text(encoding="utf-8"))
         return flow.StepResult(True, report.questions(task, data, h.limits.question_rounds))
+    if what == "device":
+        from .core import report, snapshot
+
+        data = h.load_json(task, "device-test.json")
+        if not data:
+            return flow.StepResult(False, "No device test yet.")
+        return flow.StepResult(True, report.device_test_text(data, snapshot.write_tree(h.root)))
     data = h.load_json(task, f"{what}.json")
     return flow.StepResult(data is not None, json.dumps(data, indent=2, ensure_ascii=False))
 
@@ -1467,7 +1480,7 @@ def build_parser() -> argparse.ArgumentParser:
     status = tsub.add_parser("status", help="where the task is")
     status.add_argument("--wait", type=float, default=0, help="wait up to N seconds for news")
     show = tsub.add_parser("show", help="show a task file")
-    show.add_argument("what", choices=["request", "plan", "questions", "qa", "findings"])
+    show.add_argument("what", choices=["request", "plan", "questions", "qa", "findings", "device"])
     for name, help_text in (
         ("answer", "the user's answers to the Planner"),
         ("revise", "the user's feedback on the plan"),
@@ -1510,6 +1523,12 @@ def build_parser() -> argparse.ArgumentParser:
     tsub.add_parser(
         "include-edits", help="keep the user's own edits in the task (checked and reviewed)"
     )
+    device_test = tsub.add_parser(
+        "device-test", help="an agent tries the finished change on a device (the user asked)"
+    )
+    device_test.add_argument("--note", help="what the user wants tried; '-' reads stdin")
+    device_test.add_argument("--platform", choices=list(flow.DEVICE_TEST_PLATFORMS))
+    device_test.add_argument("--stop", action="store_true", help="stop a device test")
     tsub.add_parser("history", help="finished tasks")
     for item in tsub.choices.values():
         item.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
