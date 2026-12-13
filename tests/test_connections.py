@@ -318,9 +318,12 @@ class FakeRemote(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_POST(self) -> None:  # noqa: N802
+        # Read the request before answering: Windows aborts a connection whose request was
+        # not read (WinError 10053), and the client then never sees the status.
+        raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         if not self._allowed():
             return
-        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        body = json.loads(raw)
         method = body.get("method")
         state = self.state
         if method == "initialize":
