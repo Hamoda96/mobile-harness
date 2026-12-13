@@ -147,7 +147,9 @@ class FakeNode:
         if argv[0] == "node" and name == "eslint.js":
             files = [a for a in argv[2:] if not a.startswith("-") and a != "json"]
             report = [
-                item for item in self.eslint if any(item["filePath"].endswith(f) for f in files)
+                item
+                for item in self.eslint
+                if any(item["filePath"].replace("\\", "/").endswith(f) for f in files)
             ]
             errors = any(m.get("severity") == 2 for item in report for m in item["messages"])
             return result(json.dumps(report), 1 if errors else 0)
@@ -173,7 +175,7 @@ class FakeNode:
 
     def tools(self) -> list[str]:
         return [
-            Path(argv[1]).name if argv[0] == "node" else Path(argv[0]).name for argv in self.calls
+            Path(argv[1]).name if argv[0] == "node" else Path(argv[0]).stem for argv in self.calls
         ]
 
 
