@@ -402,9 +402,12 @@ class CliTests(AccountsCase):
         from mobile_harness.paths import ProjectPaths
 
         config.save_project(DEFAULT_PROJECT, ProjectPaths(self.root).ensure())
-        cwd = os.getcwd()
+        self.cwd = os.getcwd()
         os.chdir(self.root)
-        self.addCleanup(os.chdir, cwd)
+
+    def tearDown(self) -> None:
+        os.chdir(self.cwd)  # Windows cannot delete the current folder
+        super().tearDown()
 
     def run_cli(
         self, *argv: str, answers: tuple[str, ...] = (), tty: bool = True
