@@ -34,4 +34,5 @@ These projects shaped the design. No code was copied from them unless listed abo
 
 mobile-harness does not bundle these tools. With your consent, it installs them from
 their official sources, pinned to exact versions, under their own licenses. See
-`src/mobile_harness/catalog/catalog.toml` for the full list, sources and licenses.
+`src/mobile_harness/skills/catalog.py` (agent skills) and `src/mobile_harness/mcp/catalog.py`
+(MCP servers) for the full lists, sources, pinned versions and licenses.

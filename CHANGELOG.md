@@ -6,7 +6,14 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0rc1] - 2026-12-13
+
+The first release candidate: everything planned through v1.0. The core and all three
+providers; Android, iOS, Kotlin Multiplatform, Flutter and React Native; and the evals.
+Before 1.0.0 it is tried on a real app and the agent evals are run and published.
+
 ### Added
+- A quickstart for each platform: what to have ready, what setup asks, and the first tasks.
 - Evals: golden tasks on three fixture apps in `evals/` (Android Compose, Flutter, React
   Native, each with English and Arabic), with hidden acceptance tests, known bad changes and
   a good change. `mobile-harness eval gates` runs the zero-token checks on them (no
