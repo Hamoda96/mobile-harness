@@ -196,6 +196,15 @@ and the project uses [Semantic Versioning](https://semver.org/).
   i18next plurals), the React Native doctor (Node version, packages, pods), the
   understanding section (Expo prebuild rule, package manager, libraries) and setup. Expo
   and Yarn telemetry are off for the checks and every agent.
+- Flutter and React Native apps on a device (v0.3): agent device tests, the smoke launch
+  and crash capture build and install them (Flutter debug builds; React Native release
+  builds, or debug builds with Metro running), on Android and on iOS simulators.
+- Maestro flows as the device regression suite (v0.3): the project's `.maestro/` flows
+  run on the device before every agent device test, for zero tokens, and a failing flow
+  fails it. The tester writes a flow for each criterion it checked and the login as a
+  subflow; `mobile-harness flows keep` adds them to `.maestro/`, and `mobile-harness flows
+  run` runs the suite. Logins read the test account from `MAESTRO_MH_*` variables, so no
+  password is in a file or on a command line. Maestro analytics and update checks are off.
 
 ### Changed
 - SwiftUI's `Text("...")` is no longer reported as hardcoded text: it is localized by

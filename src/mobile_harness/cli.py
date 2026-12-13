@@ -971,6 +971,44 @@ def _add_harness_server(root: Path, yes: bool) -> int:
     return EXIT_OK
 
 
+def cmd_flows(args: argparse.Namespace) -> int:
+    """Maestro flows: the project's regression suite, and the ones a tester proposed."""
+    from .platforms import maestro
+
+    h = flow.Harness.open()
+    action = args.flows_action
+    task, proposed = flow.proposed_flows(h)
+    if action == "list":
+        saved = maestro.suite(h.root)
+        print(f"Regression flows in {maestro.FOLDER}/: {', '.join(saved) or 'none'}")
+        if proposed:
+            names = ", ".join(p.name for p in proposed)
+            print(f"Proposed by the tester (task {task.id if task else '?'}): {names}")
+            print("Keep them: mobile-harness flows keep")
+        if maestro.find() is None:
+            print(maestro.INSTALL)
+        return EXIT_OK
+    if action == "keep":
+        if task is None or not proposed:
+            print("No proposed flows: an agent device test writes them.")
+            return EXIT_FAIL
+        added = maestro.keep_flows(h.root, proposed, task.id)
+        for path in added:
+            print(f"✓ Added {path}")
+        skipped = len(proposed) - len(added)
+        if skipped:
+            print(f"{skipped} flow(s) were already there and were left as they are.")
+        if added:
+            print(
+                "They are new files in your change, not reviewed by QA. Read them, and run "
+                "them on a device: mobile-harness flows run"
+            )
+        return EXIT_OK
+    result = flow.run_regression(h, args.platform or "")
+    print(result.message)
+    return EXIT_OK if result.ok else EXIT_FAIL
+
+
 def cmd_connections(args: argparse.Namespace) -> int:
     """Your own MCP servers: imported from the agent CLIs, secrets in the credential store."""
     import shlex
@@ -1713,6 +1751,14 @@ def build_parser() -> argparse.ArgumentParser:
     ta_cmd.add_argument("--note", help="add: what the account is for, in one line")
     ta_cmd.add_argument("--yes", action="store_true", help="add: do not ask before changing")
     ta_cmd.set_defaults(func=cmd_test_accounts)
+    flows_cmd = sub.add_parser(
+        "flows", help="Maestro flows: the device regression suite in .maestro/ (zero tokens)"
+    )
+    flows_cmd.add_argument(
+        "flows_action", nargs="?", choices=["list", "keep", "run"], default="list", metavar="action"
+    )
+    flows_cmd.add_argument("--platform", choices=["android", "ios"], help="run: which app")
+    flows_cmd.set_defaults(func=cmd_flows)
     map_cmd = sub.add_parser(
         "map", help="the code map: where code is, built on this computer with no AI (Graphify)"
     )

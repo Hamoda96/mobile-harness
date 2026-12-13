@@ -87,6 +87,15 @@ def device_test_text(data: dict[str, Any], current_tree: str) -> str:
         )
     if data.get("crashes"):
         lines.append(f"The app crashed during the test: {data['crashes'][0]}")
+    regression = data.get("regression") or {}
+    if regression.get("status") in ("PASS", "ENVIRONMENT"):
+        lines.append(str(regression.get("message", "")))
+    if data.get("flows"):
+        names = ", ".join(path.rsplit("/", 1)[-1] for path in data["flows"])
+        lines.append(
+            f"Maestro flows the tester wrote: {names}. To add them to the regression suite "
+            "(.maestro/): mobile-harness flows keep"
+        )
     if data.get("rejected"):
         lines.append("Not kept as evidence: " + "; ".join(data["rejected"][:5]))
     if status in ("PASS", "FAIL", "PARTIAL") and data.get("restored") is False:

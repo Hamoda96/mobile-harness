@@ -47,8 +47,12 @@ task that is ready for review.
 
 1. **The harness installs the change**, for zero tokens: Gradle's install task on the
    Android device, or a simulator build with `xcodebuild` and `simctl install` on iOS.
-   It holds the device for the whole test, so a smoke launch or another project's test
-   waits instead of tapping at the same time.
+   Flutter and React Native apps are built the same way (see
+   [Flutter and React Native](#flutter-and-react-native)). It holds the device for the
+   whole test, so a smoke launch or another project's test waits instead of tapping at
+   the same time.
+   **If the project has Maestro flows** in `.maestro/`, the harness runs them first on
+   that device, for zero tokens (see [Maestro flows](#maestro-flows-the-regression-suite)).
 2. **A device session starts.** For this test and its tester agent only, device tools
    stop asking one by one. It ends when the test ends, and after
    `device.session_minutes` (30) at the latest.
@@ -82,6 +86,56 @@ through an app can also be wrong.
 
 `mobile-harness task tested --by agent` works only after a PASS on that exact change, so
 "an agent tested it" always means real proof.
+
+## Flutter and React Native
+
+The device test, the smoke launch and crash capture work for Flutter and React Native
+apps too. Only the build differs:
+
+| App | Android | iOS simulator (Mac) |
+|---|---|---|
+| Flutter | `flutter build apk --debug`, then `adb install` | `flutter build ios --simulator --debug`, then `simctl install` |
+| React Native | `gradlew app:assembleRelease`, then `adb install` | `xcodebuild` Release for the simulator, then `simctl install` |
+
+A React Native debug build loads its JavaScript from Metro, so the release build is the
+default: the JavaScript is inside the app. The template's release build is signed with
+the debug key; if yours needs a real signing key, set
+`react_native.device_build: debug` and keep Metro running (`npx react-native start` or
+`npx expo start`): the harness points the device at it with `adb reverse`.
+
+An Expo app whose `android/` and `ios/` folders come from `npx expo prebuild` has nothing
+to build until you run it once (the folders stay out of git). The iOS build needs the
+pods installed (`npx pod-install`).
+
+## Maestro flows: the regression suite
+
+[Maestro](https://maestro.dev) flows are short YAML files that tap through the app. Each
+flow in the project's `.maestro/` folder is one regression test. Subflows, like the saved
+login, go in `.maestro/subflows/` and run only when a flow calls them.
+
+- **Before every agent device test**, the harness runs the whole suite on the device it
+  installed, for zero tokens. A failing flow fails the device test, with the flow's name
+  and Maestro's message. Turn it off with `device.maestro_regression: false`.
+- **The tester writes new flows.** For each criterion it checked, it also writes a flow
+  that repeats the check, and the login steps once as `login.yaml`. They are proposals,
+  kept in the task folder. A flow that is not a Maestro flow or that contains a test
+  account's password is not kept.
+- **You choose what joins the suite.** `mobile-harness flows keep` adds the proposed
+  flows to `.maestro/` (named after the task; the login becomes
+  `.maestro/subflows/login.yaml`) and never overwrites a file. They become part of your
+  change: read them like any other file.
+- **Run the suite yourself** at any time: `mobile-harness flows run` (installs the current
+  app first), `mobile-harness flows` lists the suite and the proposals.
+
+**Logins without passwords in files.** A flow types `${MAESTRO_MH_USERNAME}` and
+`${MAESTRO_MH_PASSWORD}`. When the harness runs the suite, it puts a test account's user
+name and password in Maestro's environment (Maestro reads variables named `MAESTRO_*`),
+so the password is in no file and on no command line, and it is removed from the
+result. The account is the first one with a password, or `device.maestro_account`.
+
+Maestro is installed by you (`curl -fsSL "https://get.maestro.mobile.dev" | bash`). The
+harness runs it with its analytics and update check off (`MAESTRO_CLI_NO_ANALYTICS`,
+`MAESTRO_DISABLE_UPDATE_CHECK`).
 
 ## Logging in: test accounts
 
@@ -159,5 +213,6 @@ Screenshots and videos stay in the task folder, and are deleted with it after yo
   and the same guard, but were not yet tried on a real device; if one cannot use them,
   the test says so (NOT_RUN or PARTIAL).
 - iOS installs go to simulators. A physical iPhone needs signing that only you can set up.
-- Flutter and React Native come with v0.3.
-- The tester logs in by hand in each test. A saved login flow comes with Maestro in v0.3.
+- The tester logs in with the `fill_test_account` tool in each test; the saved login
+  subflow is used by the Maestro suite, not by the tester.
+- A Flutter or React Native app in a subfolder of a bigger repository is not found yet.

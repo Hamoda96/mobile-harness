@@ -57,6 +57,7 @@ def answer(files: list[str], status: str = "passed", **check: Any) -> dict[str, 
         "issues": [],
         "restored": True,
         "could_not": [],
+        "flows": [],
     }
 
 
