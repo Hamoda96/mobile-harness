@@ -80,7 +80,11 @@ class SessionTests(TempHomeTestCase):
     def test_a_session_covers_only_its_tester(self) -> None:
         self.assertIsNone(device_session.current(self.root))
         session = self.start()
-        self.assertEqual(session.minutes_left(), 4)
+        self.assertEqual(session.minutes_left(now=session.until - 300), 5)
+        self.assertEqual(session.minutes_left(now=session.until - 241), 5)
+        self.assertEqual(session.minutes_left(now=session.until - 30), 1)
+        self.assertEqual(session.minutes_left(now=session.until), 0)
+        self.assertEqual(session.minutes_left(now=session.until + 60), 0)
         self.assertEqual(device_session.for_agent(self.root, "tester", TASK), session)
         self.assertIsNone(device_session.for_agent(self.root, "tester", "008-other"))
         self.assertIsNone(device_session.for_agent(self.root, "qa", TASK))

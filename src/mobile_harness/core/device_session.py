@@ -11,6 +11,7 @@ refused. See docs/device-testing.md.
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 from dataclasses import asdict, dataclass
@@ -33,7 +34,8 @@ class DeviceSession:
     role: str = ROLE
 
     def minutes_left(self, now: float | None = None) -> int:
-        return max(0, int((self.until - (now or time.time())) // 60))
+        """Whole minutes, rounded up: a 5-minute session shows 5 when it starts."""
+        return max(0, math.ceil((self.until - (now or time.time())) / 60))
 
 
 def path(root: Path) -> Path:
