@@ -92,7 +92,7 @@ flowchart LR
 | iOS | ✅ | ✅ xcodebuild build and impacted test targets on a simulator, SwiftLint, iOS detectors, opt-in smoke launch and crash capture on the simulator (needs a Mac) | **v0.2** |
 | Kotlin Multiplatform | ✅ | ✅ Gradle checks on the targets each change reaches, `expect`/`actual` check, the Xcode app builds when shared code changes (Apple targets need a Mac) | **v0.2** |
 | Flutter | ✅ | ✅ `dart analyze` on the code a change reaches, `dart format`, impacted `flutter test`, goldens shown (never enforced), native builds when `android/` or `ios/` change, ARB translations | **v0.3** |
-| React Native / Expo | ✅ | `tsc`, ESLint, `jest --findRelatedTests` | v0.3 |
+| React Native / Expo | ✅ | ✅ `tsc` on the code a change reaches, ESLint on new lines, Prettier, `jest --findRelatedTests`, native builds when `android/` or `ios/` change, Expo prebuild rule, JSON translations | **v0.3** |
 
 The diff detectors (test tampering, secrets, store impact, data migrations, stack lock,
 translations, hardcoded text, RTL) already read every platform's files.
@@ -189,6 +189,7 @@ enabled = true             # the code map: Graphify, on this computer, code only
 - [Device testing](docs/device-testing.md): who tests on a device, how an agent's device test runs, test accounts for apps with a login, the proof it needs, and what the tester may never do.
 - [GitHub accounts](docs/accounts.md): personal and work accounts, what changes in a repository, the token helper, and switching back.
 - [Flutter](docs/platforms/flutter.md): packages and the FVM SDK, analyze on reached code, lints on new lines, formatting, impacted tests, goldens, native builds, ARB translations and doctor.
+- [React Native and Expo](docs/platforms/react-native.md): the project's own tsc, ESLint, Prettier and Jest, related tests, native builds, Expo prebuild, JSON translations and doctor.
 - [Kotlin Multiplatform](docs/platforms/kmp.md): targets and source sets, the checks per target, what needs a Mac, the Xcode app, `expect` and `actual`, and doctor.
 
 ## Roadmap

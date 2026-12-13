@@ -21,6 +21,8 @@ from .platforms.flutter import project as flutter_project
 from .platforms.flutter import stack as flutter_stack
 from .platforms.ios import project as ios_project
 from .platforms.ios import stack as ios_stack
+from .platforms.react_native import project as rn_project
+from .platforms.react_native import stack as rn_stack
 from .sources import Sources
 
 TAGS = (
@@ -133,6 +135,8 @@ def scan(
         lines += ios_stack.describe(root, ios, sources)
     if "flutter" in detection.platforms and (dart := flutter_project.load(root)) is not None:
         lines += flutter_stack.describe(root, dart, sources)
+    if "react-native" in detection.platforms and (rn := rn_project.load(root)) is not None:
+        lines += rn_stack.describe(root, rn, sources)
     lines += ["", "## Conventions", *conventions.describe(conventions.detect(root))]
     lines += [
         "",

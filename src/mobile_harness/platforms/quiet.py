@@ -9,5 +9,8 @@ from __future__ import annotations
 # flutter, and dart (package:unified_analytics). Flutter reports analytics on CI machines
 # when an AI agent runs it, so both are set.
 FLUTTER = {"FLUTTER_SUPPRESS_ANALYTICS": "true", "DASH__SUPPRESS_ANALYTICS": "true"}
+# Expo CLI (EXPO_NO_TELEMETRY) and Yarn 2+ (the enableTelemetry setting, on by default).
+# The React Native CLI, npm, TypeScript, ESLint, Prettier and Jest send none.
+JAVASCRIPT = {"EXPO_NO_TELEMETRY": "1", "YARN_ENABLE_TELEMETRY": "0"}
 
-ENV: dict[str, str] = {**FLUTTER}
+ENV: dict[str, str] = {**FLUTTER, **JAVASCRIPT}
