@@ -187,6 +187,15 @@ and the project uses [Semantic Versioning](https://semver.org/).
   never enforced, and their pictures are moved out of the repository. Nothing runs
   `pub get`. An ARB translation detector, the Flutter doctor, the understanding section,
   and setup. Flutter and Dart analytics are off for the checks and every agent.
+- React Native and Expo (v0.3): zero-token checks with the project's own tools from
+  `node_modules` (never downloaded): `tsc --noEmit` (errors in the code a change reaches
+  through its imports and `tsconfig` aliases), ESLint on the changed files (problems on
+  the lines it adds, and parse errors), Prettier on the changed files, Jest
+  `--findRelatedTests`, and the Android or iOS simulator build when the app's own native
+  code changes. Nothing installs packages. A JSON translation detector (nested keys,
+  i18next plurals), the React Native doctor (Node version, packages, pods), the
+  understanding section (Expo prebuild rule, package manager, libraries) and setup. Expo
+  and Yarn telemetry are off for the checks and every agent.
 
 ### Changed
 - SwiftUI's `Text("...")` is no longer reported as hardcoded text: it is localized by

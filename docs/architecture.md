@@ -38,7 +38,7 @@ flowchart TB
 | `providers/` | One adapter per CLI: the command, the output parser, error classification, fallback and cooldowns, the models each CLI offers, and the agy quota check. |
 | `guard/` | The policy (allow, ask, deny), the shell command parser, what each MCP tool does (`mcp_rules.py`), and the hook protocol of each CLI. |
 | `detectors/` | Diff-based checks that cost no tokens. |
-| `platforms/` | Platform detection, and one adapter per platform: `android/`, `ios/`, `kmp.py` and `flutter/` (project model, what a change reaches, the checks and their output parsing, the library stack, doctor). `quiet.py` turns the mobile tools' analytics off. |
+| `platforms/` | Platform detection, and one adapter per platform: `android/`, `ios/`, `kmp.py`, `flutter/` and `react_native/` (project model, what a change reaches, the checks and their output parsing, the library stack, doctor). `quiet.py` turns the mobile tools' analytics off. |
 | `rules/` | The Lead's instructions and the role prompts, and the files they are written to. |
 | `setup/`, `doctor.py`, `scan.py` | Setup questions, health checks, and the project summary agents read first (`understanding.md`). |
 | `architecture/` | The architecture profiles of each platform, the detectors that match code to them, and the rules agents get. |

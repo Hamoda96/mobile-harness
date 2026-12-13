@@ -40,6 +40,7 @@ from ..platforms.flutter import project as flutter_project
 from ..platforms.ios import project as ios_project
 from ..platforms.ios import simulator as ios_simulator
 from ..platforms.ios import stack as ios_stack
+from ..platforms.react_native import project as rn_project
 from ..providers import REGISTRY
 from ..providers import models as provider_models
 from ..rules import generator
@@ -435,6 +436,50 @@ def _flutter(p: Prompter, root: Path, cfg: dict[str, Any]) -> None:
         p.say(f"Translations found: {', '.join(locales)}. New strings must exist in each.")
 
 
+def _react_native(p: Prompter, root: Path, cfg: dict[str, Any]) -> None:
+    """Which JavaScript tools the checks use, and the translations the app already has."""
+    project = rn_project.load(root)
+    if project is None:
+        return
+    tools = [
+        name
+        for name, on in (
+            ("tsc", project.typescript),
+            ("ESLint", project.eslint),
+            ("Prettier", project.prettier),
+            ("Jest", project.jest),
+        )
+        if on
+    ]
+    if rn_project.node() is None:
+        p.say(
+            "Node.js was not found on this computer. The checks need it: install it, then run "
+            "mobile-harness doctor."
+        )
+    elif tools:
+        p.say(
+            f"React Native checks use the project's own {', '.join(tools)} from node_modules "
+            "(never downloaded), on the files a change touches and the tests related to it."
+        )
+    else:
+        p.say(
+            "This project sets up no TypeScript, ESLint, Prettier or Jest: only native builds "
+            "are checked."
+        )
+    if project.cng:
+        p.say(
+            "Expo prebuild makes android/ and ios/: agents change app.json and config plugins "
+            "instead."
+        )
+    groups = rn_project.translation_files(rn_project.walk_json(root))
+    locales = sorted({rn_project.locale_of(path) for files in groups.values() for path in files})
+    if len(locales) > 1:
+        english = [loc for loc in locales if loc.split("-")[0].split("_")[0] == "en"]
+        first = "en" if "en" in locales else english[0]
+        cfg["locales"]["supported"] = [first, *[loc for loc in locales if loc != first]]
+        p.say(f"Translations found: {', '.join(locales)}. New strings must exist in each.")
+
+
 def _device(p: Prompter, cfg: dict[str, Any], *, android: bool, ios: bool) -> None:
     """The opt-in smoke launch and crash capture: zero tokens, off unless the user says yes."""
     ios = ios and ios_simulator.on_mac()
@@ -796,6 +841,8 @@ def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
         linters.append("SwiftLint")
     if "flutter" in platforms:
         linters.append("the Dart lints (on the lines a change adds)")
+    if "react-native" in platforms and (rn := rn_project.load(root)) and rn.eslint:
+        linters.append("ESLint (on the lines a change adds)")
     slower = " (slower, catches more)" if "android" in platforms else ""
     if linters and not p.confirm(f"Run {' and '.join(linters)} in the checks?{slower}", True):
         done.remove("lint")
@@ -808,6 +855,8 @@ def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
         _ios(p, root, cfg)
     if "flutter" in platforms:
         _flutter(p, root, cfg)
+    if "react-native" in platforms:
+        _react_native(p, root, cfg)
     _device(p, cfg, android="android" in platforms and project is not None, ios="ios" in platforms)
 
     global_cfg = config.load_global()

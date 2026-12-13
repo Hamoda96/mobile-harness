@@ -36,6 +36,7 @@ from ..platforms.flutter import project as flutter_project
 from ..platforms.ios import checks as ios_checks
 from ..platforms.ios import device as ios_device
 from ..platforms.ios import project as ios_project
+from ..platforms.react_native import checks as rn_checks
 from ..platforms.results import CheckResult, Crash, DeviceTarget, Installed, SmokeResult
 from ..providers import REGISTRY
 from ..providers import models as provider_models
@@ -688,7 +689,7 @@ def check_step(h: Harness) -> StepResult:
     platforms = h.platforms()
     ctx = (
         build_context(h.root, base, tree)
-        if {"android", "ios", "kmp", "flutter"} & set(platforms)
+        if {"android", "ios", "kmp", "flutter", "react-native"} & set(platforms)
         else None
     )
     builds: list[tuple[str, CheckResult]] = []
@@ -704,6 +705,11 @@ def check_step(h: Harness) -> StepResult:
         flutter = flutter_checks.check(h.root, ctx, h.cfg, timeout_s=timeout)
         if flutter is not None:
             builds.append(("Flutter", flutter))
+    if "react-native" in platforms and ctx is not None:
+        timeout = float(h.cfg.get("limits", {}).get("build_timeout_min", 20)) * 60
+        react_native = rn_checks.check(h.root, ctx, h.cfg, timeout_s=timeout)
+        if react_native is not None:
+            builds.append(("React Native", react_native))
     findings = run_all(h.root, base, tree)
     if ctx is not None:
         if "android" in platforms:
@@ -715,6 +721,8 @@ def check_step(h: Harness) -> StepResult:
             findings += kmp.missing_actuals(ctx, android_checks.kmp_modules(gradle_project))
         if "flutter" in platforms and (dart_project := flutter_project.load(h.root)):
             findings += flutter_checks.arb_parity(ctx, dart_project)
+        if "react-native" in platforms:
+            findings += rn_checks.translations_parity(ctx)
     waived = {d["item"] for d in task.decisions if d["what"] == "waive"}
     critical = [
         f
