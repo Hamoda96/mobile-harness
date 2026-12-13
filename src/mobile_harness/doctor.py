@@ -8,7 +8,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import accounts, architecture, coexist, config, mcp, skills, tickets
+from . import accounts, architecture, codemap, coexist, config, lsp, mcp, skills, tickets
 from .core import snapshot
 from .paths import ProjectPaths, find_project_root
 from .platforms import kmp
@@ -232,6 +232,13 @@ def project_checks(start: Path | None = None) -> list[Line]:
         lines += [
             Line(ok, "mcp", detail, fix)
             for ok, detail, fix in mcp.doctor_lines(root, platforms, providers)
+        ]
+        lines += [
+            Line(ok, "code map", detail, fix) for ok, detail, fix in codemap.status(root, cfg)
+        ]
+        lines += [
+            Line(ok, "language server", detail, fix)
+            for ok, detail, fix in lsp.status(root, platforms, providers)
         ]
     lines += [
         Line(ok, "account", detail, fix) for ok, detail, fix in accounts.doctor_lines(root, cfg)

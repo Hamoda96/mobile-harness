@@ -134,6 +134,9 @@ language = "mixed"        # english, mixed (title in English), native, custom
 native = "Arabic"         # the other language, for mixed and native
 custom = ""               # your own rule, for custom
 style = ""                # how your team writes tickets, saved with your OK
+
+[map]                     # see code-map.md
+enabled = false           # the code map: Graphify, on this computer, code only, no AI
 ```
 
 Any global key can also be set per project, for example `[budget]` or `[git]`.

@@ -19,7 +19,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import accounts, architecture, config, conventions, mcp, proc, skills
+from .. import accounts, architecture, codemap, config, conventions, mcp, proc, skills
 from ..config.schema import DEFAULT_DONE, ROLES, VENDOR
 from ..debuglog import DebugLog
 from ..detectors import Finding, Severity, run_all
@@ -226,6 +226,13 @@ class Harness:
     def architecture(self) -> str:
         return architecture.rules_text(self.cfg, self.platforms())
 
+    def code_map(self, role: str) -> str:
+        """Bring the code map up to date (no tokens), then its part of the role's prompt."""
+        if not codemap.enabled(self.cfg) or codemap.executable() is None:
+            return ""
+        fresh = codemap.refresh(self.root, self.cfg, self.log)
+        return codemap.role_note(self.root, role, fresh=fresh)
+
     def understanding(self, limit: int = 6000) -> str:
         if not self.paths.understanding.exists():
             return "(not scanned yet; read the code)"
@@ -420,7 +427,7 @@ def plan_step(h: Harness) -> StepResult:
         platforms=", ".join(h.platforms()) or "mobile",
         request=task.request,
         understanding=h.understanding(),
-        rules=h.project_rules("planner"),
+        rules=h.project_rules("planner") + h.code_map("planner"),
         answers=h.read_text(task, "answers.md") or "(none)",
         round=task.counters["question_rounds"] + 1,
         max_rounds=h.limits.question_rounds,
@@ -541,7 +548,7 @@ def implement_step(h: Harness, fix: list[str] | None = None) -> StepResult:
         "implementer",
         platforms=", ".join(h.platforms()) or "mobile",
         plan=_plan_text(h, task),
-        rules=h.project_rules("implementer"),
+        rules=h.project_rules("implementer") + h.code_map("implementer"),
         fix_section=fix_section,
     )
     before = snapshot.write_tree(h.root)
@@ -816,7 +823,8 @@ def qa_step(h: Harness) -> StepResult:
             h.architecture()
             or "Not chosen for this project: new code should follow the nearest existing code."
         )
-        + skills.role_note(h.root, "qa"),
+        + skills.role_note(h.root, "qa")
+        + h.code_map("qa"),
         diff=_diff_for_review(h, task, tree),
     )
     outcome = h.run_agent(task, "qa", prompt, author_vendor=VENDOR.get(author or ""))

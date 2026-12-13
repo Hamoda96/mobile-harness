@@ -49,7 +49,9 @@ review, or the Arabic layout breaks.
 | ⛽ **Quota-aware fallback** | When a vendor hits its limit, the role moves to the next vendor you allowed, and resumes from the task file. Antigravity's quota is checked before each run, so no turn is wasted. |
 | 🎛️ **Models you control** | Defaults per role and task size, and an allowed list. The Lead may switch a model for one task only from your list, and says why. |
 | 🏛️ **Architecture-aware** | Detects how your app is built (MVVM or MVI, TCA, Bloc, Riverpod, Redux…), asks once which architecture new code follows, and gives every agent the same rules from official guidance. Legacy code keeps its existing style. |
-| 🧰 **Official skills, checked** | Setup offers the agent skills that fit your project, from Google, JetBrains and other trusted authors, pinned to a reviewed commit and hash, with telemetry off. Skills never outrank the team rules. |
+| 🧰 **Official skills, checked** | Setup offers the agent skills that fit your project, from Google, JetBrains and other trusted authors, pinned to a reviewed commit and hash, with telemetry off. Skills never outrank the team rules. With the caveman skill, the Lead's replies get short and keep every fact. |
+| 🗺️ **A code map, for zero tokens** | Graphify maps your code on your computer, with no AI. Agents look up a function's callers, tests and definition instead of reading whole folders, and the harness refreshes the map before each turn. |
+| 🧠 **Type errors right after each edit** | Setup offers Claude Code's official Swift, Kotlin and TypeScript language-server plugins, for this project only, so Claude sees an error before the build does. |
 | 🔌 **One MCP setup for every CLI** | Setup offers the official MCP servers for your platforms (MobileBuildMCP for iOS, Xcode's own server, the Kotlin docs) and writes them for Claude Code, Codex and Antigravity at once, pinned, telemetry off. Device and simulator tools still ask you first. |
 | 🔗 **Your own servers, in every CLI** | The MCP servers you set up in one CLI (a ticket tracker, a design tool) are imported once and added to all three. Their secrets move to your keychain; the CLIs start them through mobile-harness, so no file holds a token. |
 | 🎫 **Tickets, read at the source** | Name a ticket and the Lead reads it from Linear, Jira, GitHub Issues or your own tracker, and the team plans from its real text. Tickets are written in your team's language and style, and every change to one asks you first. |
@@ -160,6 +162,10 @@ email = "me@acme.example"
 [device]
 tester = "user"            # user | agent | both | checks_only
 session_minutes = 30       # how long an agent's device test may use the device
+
+# .mobile-harness/project.toml  (one project)
+[map]
+enabled = true             # the code map: Graphify, on this computer, code only
 ```
 
 ## Documentation
@@ -174,7 +180,8 @@ session_minutes = 30       # how long an agent's device test may use the device
   android-agent-harness kit.
 - [Android](docs/platforms/android.md): detection, impacted-module checks, code style, screenshot tests, smoke launch, crash capture, Android detectors and doctor.
 - [iOS](docs/platforms/ios.md): the Xcode project, impacted test targets, SwiftLint, the project file rules, smoke launch, crash capture, iOS detectors and doctor.
-- [Agent skills](docs/skills.md): the catalog, how skills are pinned, installed and checked, and what each role is told.
+- [Agent skills](docs/skills.md): the catalog, how skills are pinned, installed and checked, what each role is told, and the Lead's caveman voice.
+- [Code map](docs/code-map.md): the Graphify code map, its lookups, what stays on your computer, and Claude Code's language-server plugins.
 - [MCP servers](docs/mcp.md): the catalog, how one definition is written for each CLI, how your files are kept safe, and what the guard does with MCP tools.
 - [Connections](docs/connections.md): your own MCP servers, imported from your CLIs, secrets in your keychain, and how the CLIs start them.
 - [Tickets](docs/tickets.md): where a project's tickets are, how the Lead reads them, the ticket language and style, and why every change asks you.

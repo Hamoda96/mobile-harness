@@ -151,6 +151,22 @@ and the project uses [Semantic Versioning](https://semver.org/).
   uninstalling, reinstalling, installing, clearing data, resetting the keychain and
   device clouds are refused, and every step of a `batch` is checked.
 - Doctor shows who tests on a device, and which agent CLIs have agent-device.
+- The code map: `mobile-harness map on` builds a map of the project's code with Graphify
+  0.9.129 (Apache-2.0), on this computer, from the code alone: no AI, no account, nothing
+  sent. Every agent looks things up with `mobile-harness map def|callers|callees|tests|
+  importers|outline|chain|path|explain|affected|query`. The harness updates the map before
+  each Planner, Implementer and QA turn (no tokens), and tells each role how to use it.
+  `map show|update|install|off`, the `map.enabled` setting, a setup question, and a doctor
+  line. See docs/code-map.md.
+- The caveman skill (JuliusBrussee/caveman, Apache-2.0) is in the skills catalog for every
+  platform: the Lead's chat replies get short, with every fact kept, in your language.
+  Only the skill is installed, not Caveman's proxy or usage statistics. Files, commits,
+  pull requests and tickets stay in full sentences.
+- Code intelligence for Claude Code: `mobile-harness lsp list|add|remove` installs the
+  official swift-lsp, kotlin-lsp or typescript-lsp plugin for this project only, so Claude
+  sees type errors right after each edit. Setup offers the ones that fit, and doctor shows
+  whether each one's language server is installed. kotlin-lsp is offered but not
+  recommended yet (JetBrains calls it Alpha; Android Gradle projects are experimental).
 
 ### Changed
 - SwiftUI's `Text("...")` is no longer reported as hardcoded text: it is localized by
@@ -184,6 +200,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - agent-device on the command line asks for every device action, also in a device test:
   a device test uses its MCP tools, whose arguments the guard can check.
 - The smoke launch shares its install step and device lock with device tests.
+- Every agent may run `mobile-harness map` lookups, also read-only ones. Turning the map
+  on or off, installing Graphify, changing Claude's plugins, and `pipx` or `brew`
+  installs ask first. A running `graphify` may only look things up.
+- A device session shows its minutes left rounded up.
 
 ### Fixed
 - Backups made in the same second no longer overwrite each other.

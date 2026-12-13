@@ -22,6 +22,7 @@ READ_ONLY_COMMANDS = (
     "git show",
     "git ls-files",
     "git blame",
+    "mobile-harness map",  # code map lookups; the guard refuses its other actions
 )
 
 

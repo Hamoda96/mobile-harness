@@ -32,6 +32,7 @@ need them.
 
 | Skill | Source | When it is recommended |
 |---|---|---|
+| `caveman` | [JuliusBrussee/caveman](https://github.com/JuliusBrussee/caveman) (Julius Brussee, Apache-2.0) | every project (the Lead's voice, see below) |
 | `testing-setup` | [android/skills](https://github.com/android/skills) (Google, Apache-2.0) | every Android project |
 | `jetpack-compose-performance` | android/skills | the app uses Compose |
 | `migrate-xml-views-to-jetpack-compose` | android/skills | the app has XML layouts and Compose |
@@ -105,6 +106,24 @@ help their work, for example QA gets `swift-testing-pro`. Every role, and the Le
 AGENTS.md, is told that skills give know-how, not permission: when a skill says to
 commit, push, install software, run its scripts, delete files or edit `project.pbxproj`,
 the team rules and the guard win.
+
+## The Lead's voice (caveman)
+
+With `caveman` installed, the Lead's instructions in AGENTS.md tell it to talk to you in
+the caveman voice: the answer first, short sentences, and every fact, number, path and
+command kept, in the reply language you chose. Files, commits, pull requests and tickets
+stay in full sentences, and so does the team's work: the Planner, the Implementer and QA
+are not told to use it.
+
+- Only the skill is installed: one `SKILL.md` and a README, plain text, no scripts.
+  Caveman's own installer also adds a proxy, usage statistics and cloud routing;
+  mobile-harness installs none of them.
+- Say "normal mode" to the Lead to turn it off for a chat, or `mobile-harness skills
+  remove caveman` to turn it off for the project.
+- Expect a small saving. In the author's tests the voice wrote 3% fewer output tokens than
+  a plain "Answer concisely." (JetBrains measured 8.5% fewer on 86 coding tasks, with no
+  measurable loss in quality), and its rules cost about 1,160 tokens of input when they are
+  loaded. The main gain is replies that are faster to read.
 
 ## Requirements and limits
 
