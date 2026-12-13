@@ -17,6 +17,8 @@ from .platforms.android import gates
 from .platforms.android import project as android_project
 from .platforms.android import stack as android_stack
 from .platforms.detect import detect
+from .platforms.flutter import project as flutter_project
+from .platforms.flutter import stack as flutter_stack
 from .platforms.ios import project as ios_project
 from .platforms.ios import stack as ios_stack
 from .sources import Sources
@@ -129,6 +131,8 @@ def scan(
         lines += _android_lines(root, sources)
     if "ios" in detection.platforms and (ios := ios_project.load(root)) is not None:
         lines += ios_stack.describe(root, ios, sources)
+    if "flutter" in detection.platforms and (dart := flutter_project.load(root)) is not None:
+        lines += flutter_stack.describe(root, dart, sources)
     lines += ["", "## Conventions", *conventions.describe(conventions.detect(root))]
     lines += [
         "",

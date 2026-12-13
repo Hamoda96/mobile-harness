@@ -36,6 +36,7 @@ from ..paths import ProjectPaths, global_config_path
 from ..platforms.android import gates as android_gates
 from ..platforms.android import project as android_project
 from ..platforms.detect import detect
+from ..platforms.flutter import project as flutter_project
 from ..platforms.ios import project as ios_project
 from ..platforms.ios import simulator as ios_simulator
 from ..platforms.ios import stack as ios_stack
@@ -402,6 +403,38 @@ def _ios(p: Prompter, root: Path, cfg: dict[str, Any]) -> None:
         )
 
 
+def _flutter(p: Prompter, root: Path, cfg: dict[str, Any]) -> None:
+    """Which Flutter SDK the checks use, and the translations the app already has."""
+    project = flutter_project.load(root)
+    if project is None:
+        return
+    pinned = flutter_project.fvm_version(root)
+    sdk = flutter_project.find_sdk(root)
+    if sdk is None:
+        pins = f" (the project pins {pinned} with FVM)" if pinned else ""
+        p.say(
+            f"Flutter was not found on this computer{pins}. The checks need it: install it, "
+            "then run mobile-harness doctor."
+        )
+    else:
+        version = flutter_project.sdk_version(sdk)
+        p.say(
+            f"Flutter checks use {f'Flutter {version}, ' if version else ''}{sdk.label}: dart "
+            "analyze, dart format on changed files, and the tests the change reaches. Golden "
+            "image differences are shown, never enforced."
+        )
+    locales = sorted(
+        {
+            locale
+            for path in Sources(root).paths(".arb")
+            if (locale := flutter_project.arb_locale(path.rsplit("/", 1)[-1]))
+        }
+    )
+    if len(locales) > 1:
+        cfg["locales"]["supported"] = ["en", *[loc for loc in locales if loc != "en"]]
+        p.say(f"Translations found: {', '.join(locales)}. New strings must exist in each.")
+
+
 def _device(p: Prompter, cfg: dict[str, Any], *, android: bool, ios: bool) -> None:
     """The opt-in smoke launch and crash capture: zero tokens, off unless the user says yes."""
     ios = ios and ios_simulator.on_mac()
@@ -761,6 +794,8 @@ def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
     linters = ["Android Lint"] if "android" in platforms else []
     if "ios" in platforms and (root / ".swiftlint.yml").exists():
         linters.append("SwiftLint")
+    if "flutter" in platforms:
+        linters.append("the Dart lints (on the lines a change adds)")
     slower = " (slower, catches more)" if "android" in platforms else ""
     if linters and not p.confirm(f"Run {' and '.join(linters)} in the checks?{slower}", True):
         done.remove("lint")
@@ -771,6 +806,8 @@ def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
 
     if "ios" in platforms:
         _ios(p, root, cfg)
+    if "flutter" in platforms:
+        _flutter(p, root, cfg)
     _device(p, cfg, android="android" in platforms and project is not None, ios="ios" in platforms)
 
     global_cfg = config.load_global()

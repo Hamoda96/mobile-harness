@@ -25,12 +25,14 @@ from ..debuglog import DebugLog
 from ..detectors import Finding, Severity, run_all
 from ..detectors.base import build_context
 from ..paths import ProjectPaths, find_project_root
-from ..platforms import kmp
+from ..platforms import kmp, quiet
 from ..platforms.android import checks as android_checks
 from ..platforms.android import device as android_device
 from ..platforms.android import gates as android_gates
 from ..platforms.android import project as android_project
 from ..platforms.detect import detect
+from ..platforms.flutter import checks as flutter_checks
+from ..platforms.flutter import project as flutter_project
 from ..platforms.ios import checks as ios_checks
 from ..platforms.ios import device as ios_device
 from ..platforms.ios import project as ios_project
@@ -281,7 +283,7 @@ class Harness:
                 schema=ROLE_SCHEMAS[role],
                 resume=previous.get("session") if previous.get("provider") == provider else None,
                 timeout_s=timeout_s or limit,
-                env={"MOBILE_HARNESS_ROLE": role, "MOBILE_HARNESS_TASK": task.id},
+                env={**quiet.ENV, "MOBILE_HARNESS_ROLE": role, "MOBILE_HARNESS_TASK": task.id},
                 allowed_tools=tuple(mcp.claude_agent_tools(self.root, write, device=tester))
                 if provider == "claude"
                 else (),
@@ -684,6 +686,11 @@ def check_step(h: Harness) -> StepResult:
     base = task.base_tree or snapshot.EMPTY_TREE
     changed = [c.path for c in snapshot.changed_files(h.root, base, tree)]
     platforms = h.platforms()
+    ctx = (
+        build_context(h.root, base, tree)
+        if {"android", "ios", "kmp", "flutter"} & set(platforms)
+        else None
+    )
     builds: list[tuple[str, CheckResult]] = []
     gradle: CheckResult | None = None
     if {"android", "kmp"} & set(platforms):
@@ -692,9 +699,13 @@ def check_step(h: Harness) -> StepResult:
             builds.append(("Gradle" if "kmp" in platforms else "Android", gradle))
     if "ios" in platforms and (ios := _ios_checks(h, changed)) is not None:
         builds.append(("iOS", ios))
+    if "flutter" in platforms and ctx is not None:
+        timeout = float(h.cfg.get("limits", {}).get("build_timeout_min", 20)) * 60
+        flutter = flutter_checks.check(h.root, ctx, h.cfg, timeout_s=timeout)
+        if flutter is not None:
+            builds.append(("Flutter", flutter))
     findings = run_all(h.root, base, tree)
-    if {"android", "ios", "kmp"} & set(platforms):
-        ctx = build_context(h.root, base, tree)
+    if ctx is not None:
         if "android" in platforms:
             findings += android_checks.strings_parity(ctx)
         if "ios" in platforms:
@@ -702,6 +713,8 @@ def check_step(h: Harness) -> StepResult:
             findings += ios_checks.target_membership(ctx, ios_project.load(h.root))
         if "kmp" in platforms and (gradle_project := android_project.load(h.root)):
             findings += kmp.missing_actuals(ctx, android_checks.kmp_modules(gradle_project))
+        if "flutter" in platforms and (dart_project := flutter_project.load(h.root)):
+            findings += flutter_checks.arb_parity(ctx, dart_project)
     waived = {d["item"] for d in task.decisions if d["what"] == "waive"}
     critical = [
         f
@@ -715,6 +728,9 @@ def check_step(h: Harness) -> StepResult:
     build_status = _overall([result.status for _, result in builds])
     extras: dict[str, Any] = {}
     extra_problems: list[str] = []
+    for _, result in builds:
+        if result.screenshots:  # golden images: shown, never enforced
+            extras["screenshots"] = result.screenshots
     if build_status == "PASS" and not critical:
         if gradle_status == "PASS":
             extras, extra_problems = _android_extras(h, changed)

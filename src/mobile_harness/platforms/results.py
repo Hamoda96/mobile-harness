@@ -27,6 +27,8 @@ class CheckResult:
     output_tail: str = ""
     notes: list[str] = field(default_factory=list)  # reported, never sent back to agents
     unit: str = "Gradle tasks"  # what plan.tasks counts, for the summary
+    # Picture differences (Flutter goldens): shown in the report, never enforced.
+    screenshots: dict[str, Any] | None = None
 
     def summary(self, limit: int = 20) -> str:
         if self.status == "PASS":

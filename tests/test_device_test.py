@@ -450,9 +450,9 @@ class DeviceFlowTests(DeviceFlowCase):
 
         [call] = [c for c in self.team.agent_calls if c.role == "tester"]
         self.assertFalse(call.write)
-        self.assertEqual(
-            call.env, {"MOBILE_HARNESS_ROLE": "tester", "MOBILE_HARNESS_TASK": task.id}
-        )
+        self.assertEqual(call.env["MOBILE_HARNESS_ROLE"], "tester")
+        self.assertEqual(call.env["MOBILE_HARNESS_TASK"], task.id)
+        self.assertEqual(call.env["FLUTTER_SUPPRESS_ANALYTICS"], "true", "telemetry off")
         self.assertIn(AD + "press", call.allowed_tools)
         self.assertNotIn(AD + "uninstall", call.allowed_tools)
         self.assertNotIn(AD + "install", call.allowed_tools)

@@ -168,7 +168,8 @@ programs' environments. See [connections.md](connections.md).
 - Next to another agent harness, the guard and the other harness's hooks both run. See
   [coexistence.md](coexistence.md).
 - Agent CLIs are started with their own telemetry and error reporting turned off where
-  they support it.
+  they support it. Every agent and every check also runs with the mobile tools'
+  analytics off (`FLUTTER_SUPPRESS_ANALYTICS`, `DASH__SUPPRESS_ANALYTICS`).
 - The debug log stays on your machine. `mobile-harness debug report` makes a zip with
   secrets and emails removed; read it before you share it.
 
