@@ -544,6 +544,10 @@ def cmd_skills(args: argparse.Namespace) -> int:
 def cmd_mcp(args: argparse.Namespace) -> int:
     from . import mcp, skills
 
+    if args.mcp_action == "serve":  # started by an agent CLI: only protocol on stdout
+        from .mcp import server
+
+        return server.serve()
     if args.mcp_action == "run":  # started by an agent CLI: only protocol on stdout
         from .mcp import connections
 
@@ -875,6 +879,96 @@ def _hidden(prompt: str) -> str:
     import getpass
 
     return getpass.getpass(prompt).strip()
+
+
+def cmd_test_accounts(args: argparse.Namespace) -> int:
+    from . import credstore, mcp, testaccounts
+
+    root = find_project_root()
+    paths = ProjectPaths(root) if root else None
+    if root is None or paths is None or not paths.config.exists():
+        print("Run `mobile-harness setup project` in the project first.")
+        return EXIT_FAIL
+    action = args.ta_action
+    names = list(dict.fromkeys(args.names or []))
+    if action == "list":
+        print("\n".join(testaccounts.describe(root)))
+        return EXIT_OK
+    if action == "remove":
+        unknown = [n for n in names if testaccounts.find(root, n) is None]
+        if not names or unknown:
+            print(
+                f"No test account named: {', '.join(unknown)}"
+                if unknown
+                else "Name the test accounts. See: mobile-harness test-accounts"
+            )
+            return EXIT_FAIL
+        for name in names:
+            testaccounts.remove(root, name)
+            print(f"✓ Removed {name}, and its password from {credstore.describe()}.")
+        return EXIT_OK
+    if len(names) != 1:
+        print("Name one test account: mobile-harness test-accounts add qa")
+        return EXIT_FAIL
+    name = names[0]
+    if not sys.stdin.isatty():
+        print("Add test accounts in your own terminal: the password is typed there.")
+        return EXIT_FAIL
+    if not credstore.backend():
+        print("This computer has no credential store mobile-harness can use for the password.")
+        return EXIT_FAIL
+    old = testaccounts.find(root, name)
+    print("Use an account on a test server, never a real person's account.")
+    username = args.username
+    if username is None:
+        default = old.username if old else ""
+        username = input(f"User name{f' [{default}]' if default else ''}: ").strip() or default
+    note = args.note
+    if note is None:
+        default = old.note if old else ""
+        hint = f" [{default}]" if default else " (optional, e.g. a premium user on staging)"
+        note = input(f"What is it for?{hint}: ").strip() or default
+    keep = old is not None and testaccounts.has_password(root, name)
+    secret = _hidden(f"Password{' (Enter keeps the saved one)' if keep else ''}: ")
+    if not secret and not keep:
+        print("Nothing saved: the password is empty.")
+        return EXIT_FAIL
+    try:
+        testaccounts.save(root, testaccounts.TestAccount(name, username, note), secret or None)
+    except (testaccounts.AccountError, credstore.StoreError) as exc:
+        print(f"Not saved: {exc}")
+        return EXIT_FAIL
+    print(f"✓ Saved {name} ({username.strip()}); its password is in {credstore.describe()}.")
+    if not mcp.device_test_clis(root):
+        print("For agent device tests, add agent-device: mobile-harness mcp add agent-device")
+        return EXIT_OK
+    return _add_harness_server(root, args.yes)
+
+
+def _add_harness_server(root: Path, yes: bool) -> int:
+    """The tester types logins through the harness's own MCP server: add it where needed."""
+    from . import mcp
+
+    try:
+        changes = mcp.harness_server_changes(root)
+    except mcp.McpError as exc:
+        print(f"The tester cannot log in yet: {exc}")
+        return EXIT_FAIL
+    if not changes:
+        return EXIT_OK
+    files = ", ".join(c.rel for c in changes)
+    print(
+        "The tester logs in through mobile-harness's own MCP server (no download): its tool "
+        f"types the password, so no agent sees it. It goes in {files}."
+    )
+    if not yes and input("Add it? [Y/n] ").strip().lower() in ("n", "no"):
+        print("Later: mobile-harness mcp add mobile-harness")
+        return EXIT_OK
+    mcp.apply(root, changes)
+    for change in changes:
+        print(f"✓ {change.rel}: added {', '.join(change.added)}")
+    print("Start a new agent session to load it.")
+    return EXIT_OK
 
 
 def cmd_connections(args: argparse.Namespace) -> int:
@@ -1466,6 +1560,11 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
         if turned_on:
             print(f"turned the {coexist.KIT} kit's agy hooks back on: {', '.join(turned_on)}")
         if args.purge:
+            from . import credstore, testaccounts
+
+            removed = testaccounts.remove_all(root)
+            if removed:
+                print(f"deleted {removed} test account password(s) from {credstore.describe()}")
             shutil.rmtree(ProjectPaths(root).dir, ignore_errors=True)
             print("deleted .mobile-harness/")
     if args.hooks:
@@ -1534,7 +1633,7 @@ def build_parser() -> argparse.ArgumentParser:
     mcp_cmd.add_argument(
         "mcp_action",
         nargs="?",
-        choices=["list", "add", "remove", "check", "run"],
+        choices=["list", "add", "remove", "check", "run", "serve"],
         default="list",
     )
     mcp_cmd.add_argument("names", nargs="*", help="server names, as `mcp list` shows them")
@@ -1601,6 +1700,19 @@ def build_parser() -> argparse.ArgumentParser:
     tickets_cmd.add_argument("--custom", help="your own rule, for --language custom")
     tickets_cmd.add_argument("--clear", action="store_true", help="style: forget the saved style")
     tickets_cmd.set_defaults(func=cmd_tickets)
+    ta_cmd = sub.add_parser(
+        "test-accounts",
+        aliases=["test-account"],
+        help="logins on a test server for agent device tests (passwords in your keychain)",
+    )
+    ta_cmd.add_argument(
+        "ta_action", nargs="?", choices=["list", "add", "remove"], default="list", metavar="action"
+    )
+    ta_cmd.add_argument("names", nargs="*", help="test account names, like qa")
+    ta_cmd.add_argument("--username", help="add: the user name the app asks for")
+    ta_cmd.add_argument("--note", help="add: what the account is for, in one line")
+    ta_cmd.add_argument("--yes", action="store_true", help="add: do not ask before changing")
+    ta_cmd.set_defaults(func=cmd_test_accounts)
     map_cmd = sub.add_parser(
         "map", help="the code map: where code is, built on this computer with no AI (Graphify)"
     )

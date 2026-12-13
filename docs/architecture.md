@@ -47,6 +47,7 @@ flowchart TB
 | `coexist.py` | Other agent setups in the project, and pausing the older Android kit's agy hooks. |
 | `skills/` | The catalog of reviewed agent skills, their hash check, the content review and the installer. |
 | `codemap.py` | The code map: installing Graphify, building and updating the map with no AI, the lookups agents run, and what each role is told about it. |
+| `testaccounts.py`, `mcp/server.py` | Test accounts (passwords in the credential store), and the harness's own MCP server, whose tool types a test account's login for the device tester. |
 | `lsp.py` | Claude Code's official language-server plugins: which fit a platform, installing them for one project, and whether each server is installed. |
 | `mcp/` | The catalog of MCP servers, writing one definition into each CLI's project config, your own servers (`connections.py`), the stdio-to-HTTP bridge (`bridge.py`) and a small client that checks a server (`client.py`). |
 | `credstore.py` | Secrets in the system's credential store: the macOS keychain, the Secret Service, or the Windows Credential Manager. |
@@ -73,6 +74,7 @@ Per project, in `.mobile-harness/` (hidden from git through `.git/info/exclude`)
   debug/                daily debug log (secrets removed), kept 14 days
   runs/<task>/<role>-N/ working files of each agent call (a tester's evidence/ too)
   device-session.json   only while an agent's device test runs
+  test-accounts.json    test accounts: names, user names, notes (passwords: keychain)
   tasks/active/<task>/  the open task: task.json, request.md, plan.json, qa.json,
                         device-test.json, evidence/ ...
   tasks/done/<task>/    finished tasks (removed after a push)

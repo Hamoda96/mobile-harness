@@ -407,7 +407,7 @@ class DeviceFlowCase(FlowTestCase):
         self.assertTrue(flow.run_pipeline(self.harness()).ok)
         self.assertEqual(self.state(), State.REVIEW_READY)
 
-    def tester(self, *names: str, **kw: Any) -> Any:
+    def scripted_tester(self, *names: str, **kw: Any) -> Any:
         def run(root: Path) -> dict[str, Any]:
             session = device_session.current(root)
             assert session is not None, "the device session covers the tester's run"
@@ -429,7 +429,7 @@ class DeviceFlowTests(DeviceFlowCase):
         asked = flow.request_device_test(h, "Open settings and flip dark mode")
         self.assertTrue(asked.ok, asked.message)
         self.assertEqual(self.state(), State.DEVICE_TEST)
-        self.team.tester.append(self.tester("settings.png"))
+        self.team.tester.append(self.scripted_tester("settings.png"))
         result = flow.run_pipeline(self.harness())
         self.assertTrue(result.ok, result.message)
         self.assertIn("Device test (claude, Pixel 8 (emulator-5554)): PASS", result.message)
@@ -486,7 +486,7 @@ class DeviceFlowTests(DeviceFlowCase):
         self.commit()
         self.finished()
         flow.request_device_test(self.harness())
-        self.team.tester.append(self.tester("home.png"))
+        self.team.tester.append(self.scripted_tester("home.png"))
         self.assertTrue(flow.run_pipeline(self.harness()).ok)
         self.assertEqual([p for p, role in self.team.calls if role == "tester"], ["codex"])
         [call] = [c for c in self.team.agent_calls if c.role == "tester"]
@@ -520,7 +520,7 @@ class DeviceFlowTests(DeviceFlowCase):
         self.finished()
         self.crashes = [Crash("com.x.app", "java.lang.NullPointerException", "Main.kt:3")]
         flow.request_device_test(self.harness())
-        self.team.tester.append(self.tester("home.png"))
+        self.team.tester.append(self.scripted_tester("home.png"))
         result = flow.run_pipeline(self.harness())
         self.assertIn(
             "The app crashed during the test: java.lang.NullPointerException at Main.kt:3",
@@ -640,7 +640,7 @@ class AgentTesterSettingTests(DeviceFlowCase):
         flow.approve_plan(self.harness())
         self.team.implementer.append(edit(("README.md", "# My app\n")))
         self.team.qa.append(QA_PASS)
-        self.team.tester.append(self.tester("home.png"))
+        self.team.tester.append(self.scripted_tester("home.png"))
         result = flow.run_pipeline(self.harness())
         self.assertTrue(result.ok, result.message)
         self.assertEqual(self.roles()[-3:], ["implementer", "qa", "tester"])

@@ -17,6 +17,7 @@ from typing import Any
 from ..codemap import LOOKUPS as MAP_LOOKUPS
 from ..config.schema import DEFAULT_GENERATED, DEFAULT_PROTECTED, DEFAULT_SECRETS
 from ..core import device_session
+from ..mcp.catalog import HARNESS
 from ..paths import PROJECT_DIRNAME
 from . import mcp_rules
 from .commands import Segment, parse
@@ -509,8 +510,13 @@ class Policy:
             return _deny("Team agents do not run mobile-harness; the Lead does.")
         if sub == "git-credential":
             return _deny("The credential helper prints a token. Only git runs it.")
-        if sub == "mcp" and action == "run":
+        if sub == "mcp" and action in ("run", "serve"):
             return _deny("Only the agent CLIs start MCP servers.")
+        if sub in ("test-accounts", "test-account") and action == "add":
+            return _deny(
+                f"`mobile-harness {sub} add` is for the user, in their own terminal: the "
+                "password is typed there."
+            )
         if sub == "connections" and action in ("import", "add", "remove", "secret"):
             return _deny(
                 f"`mobile-harness connections {action}` is for the user, in their own "
@@ -551,6 +557,8 @@ class Policy:
             return _ask(
                 "Adding or removing the agents' MCP servers needs your approval.", "command", raw
             )
+        if sub in ("test-accounts", "test-account") and action == "remove":
+            return _ask("Removing a test account needs your approval.", "command", raw)
         if sub == "tickets" and action in ("set", "style"):
             return _ask(
                 "Changing where tickets are read or how they are written needs your approval.",
@@ -656,6 +664,8 @@ class Policy:
         evidence = session.evidence if session is not None else None
         risky = mcp_rules.risky_arguments(tool, arguments or {}, evidence)
         granted = tool.device and not risky and session is not None
+        if tool.known is not None and tool.known.name == HARNESS.name and not granted:
+            return _deny(f"{tool_name}: only the device tester uses it, while its test runs.")
         if self.role in READ_ONLY_ROLES and not tool.read and not granted:
             if session is not None and risky:
                 return _deny(f"{tool_name}: {risky} A device test cannot ask you, so no.")

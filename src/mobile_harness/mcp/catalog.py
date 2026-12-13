@@ -317,7 +317,27 @@ DEVICE_SERVERS: tuple[Server, ...] = (
     ),
 )
 
-SERVERS += DEVICE_SERVERS
+# The harness's own server: what only the harness may do for an agent (mcp/server.py).
+HARNESS = Server(
+    "mobile-harness",
+    "mobile-harness",
+    "types a test account's user name or password into the app for the device tester, so "
+    "no agent ever sees the password",
+    "mobile-harness",
+    "https://github.com/Hamoda96/mobile-harness/blob/main/docs/device-testing.md",
+    ("android", "ios", "kmp"),
+    "optional",
+    command="mobile-harness",
+    args=("mcp", "serve"),
+    notes="Part of mobile-harness: nothing is downloaded. `mobile-harness test-accounts add` "
+    "adds it where agent-device is. Its one tool works only during a device test, for the "
+    "tester agent.",
+    # Codex hands a server only a few environment variables of its own.
+    codex=(("env_vars", ["MOBILE_HARNESS_HOME", "DBUS_SESSION_BUS_ADDRESS"]),),
+    device_tools=frozenset({"fill_test_account"}),
+)
+
+SERVERS += (*DEVICE_SERVERS, HARNESS)
 
 # Ticket trackers: offered by `mobile-harness tickets` and project setup, for any platform.
 TRACKERS: tuple[Server, ...] = (

@@ -38,6 +38,8 @@ __all__ = [
     "doctor_lines",
     "find",
     "for_platforms",
+    "harness_server_changes",
+    "has_server",
     "lookup",
     "managed",
     "plan",
@@ -339,6 +341,8 @@ def remove_all(root: Path) -> list[str]:
 
 
 DEVICE_TESTER = "agent-device"  # the server the device tester works through
+HARNESS_SERVER = "mobile-harness"  # the harness's own server: it types test account logins
+TESTER_SERVERS = (DEVICE_TESTER, HARNESS_SERVER)  # the tester gets their device tools
 
 
 def claude_agent_tools(root: Path, write: bool, *, device: bool = False) -> list[str]:
@@ -354,21 +358,26 @@ def claude_agent_tools(root: Path, write: bool, *, device: bool = False) -> list
         # Trackers stay with the Lead: it reads the ticket and gives the team its text.
         if server is not None and not server.tracker:
             tools += agent_tools(server, write, name)
-            if device and server.name == DEVICE_TESTER:
+            if device and server.name in TESTER_SERVERS:
                 tools += [f"mcp__{name}__{tool}" for tool in sorted(server.device_tools)]
     return tools
 
 
+def has_server(root: Path, cli: str, server: str) -> bool:
+    """Whether a CLI's project config has this catalog server (under any of its names)."""
+    return any((s := find(name)) is not None and s.name == server for name in servers_in(root, cli))
+
+
+def harness_server_changes(root: Path) -> list[Change]:
+    """Add the harness's own server where agent-device is and it is not yet: the tester logs
+    in through it. Raises McpError when a file is unsafe to edit."""
+    missing = [cli for cli in device_test_clis(root) if not has_server(root, cli, HARNESS_SERVER)]
+    return plan(root, [BY_NAME[HARNESS_SERVER]], [], missing) if missing else []
+
+
 def device_test_clis(root: Path) -> list[str]:
     """The agent CLIs that have agent-device in this project's MCP config."""
-    return [
-        cli
-        for cli in FILES
-        if any(
-            (s := find(name)) is not None and s.name == DEVICE_TESTER
-            for name in servers_in(root, cli)
-        )
-    ]
+    return [cli for cli in FILES if has_server(root, cli, DEVICE_TESTER)]
 
 
 def rules_note(root: Path) -> str:
