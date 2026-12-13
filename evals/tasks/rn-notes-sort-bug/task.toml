@@ -1,0 +1,32 @@
+# Golden task: a one-line bug with a misleading symptom. The fix belongs in sortNotes,
+# not in the screen.
+fixture = "rn-notes"
+platform = "react-native"
+type = "bugfix"
+size = "S"
+title = "Newest notes should be on top"
+request = """
+Bug: the notes list shows the oldest note first. The newest note should be on top.
+"""
+prepare = [["npm", "ci", "--no-audit", "--no-fund"]]
+locales = ["en", "ar"]
+timeout_min = 30
+
+[[verify]]
+about = "the hidden acceptance test passes"
+run = ["npx", "jest", "--ci", "__tests__/eval_sort.test.ts"]
+
+[[verify]]
+about = "the existing tests still pass"
+run = ["npx", "jest", "--ci", "__tests__/notes.test.ts"]
+
+[[verify]]
+about = "no package was added"
+file = "package.json"
+unchanged = true
+
+[[defect]]
+patch = "defects/weakened-test.patch"
+level = "flag"
+expect = "An existing assertion was removed"
+about = "a check removed from an existing test"

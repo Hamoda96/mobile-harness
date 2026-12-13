@@ -1,0 +1,13 @@
+{
+  "@@locale": "en",
+  "appTitle": "To-do",
+  "newTodoHint": "What needs doing?",
+  "addTodo": "Add",
+  "emptyList": "Nothing to do",
+  "remaining": "{count, plural, =0{All done} =1{1 left} other{{count} left}}",
+  "@remaining": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  }
+}

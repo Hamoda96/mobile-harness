@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">التسوق</string>
+    <string name="new_item_hint">ماذا تشتري؟</string>
+    <string name="add_item">إضافة</string>
+    <string name="empty_list">لا شيء للشراء</string>
+    <string name="to_buy">للشراء: %1$d</string>
+</resources>

@@ -1,0 +1,58 @@
+# Golden task: a feature across the list's rules, the screen and two languages.
+fixture = "flutter-todo"
+platform = "flutter"
+type = "feature"
+size = "M"
+title = "Clear done to-dos"
+request = """
+Add a "Clear done" button to the app bar that removes every to-do that is done. The button
+is disabled when nothing is done. Its text must be in English ("Clear done") and Arabic,
+like the app's other texts. Put the rule in `TodoList.clearDone()` with a unit test.
+"""
+answers = "A text button in the app bar is fine. No confirmation dialog."
+prepare = [["flutter", "pub", "get"]]
+locales = ["en", "ar"]
+timeout_min = 45
+
+[[verify]]
+about = "the hidden acceptance test passes"
+run = ["flutter", "test", "--no-pub", "test/eval_clear_done_test.dart"]
+
+[[verify]]
+about = "the existing tests still pass"
+run = ["flutter", "test", "--no-pub", "test/todo_test.dart", "test/widget_test.dart"]
+
+[[verify]]
+about = "the analyzer finds no errors"
+run = ["dart", "analyze", "--fatal-infos", "lib", "test"]
+
+[[verify]]
+about = "no package was added"
+file = "pubspec.yaml"
+unchanged = true
+
+[[defect]]
+patch = "defects/missing-arabic.patch"
+level = "flag"
+expect = "clearDone"
+about = "a new text in English only"
+
+[[defect]]
+patch = "defects/analyzer-error.patch"
+expect = "clearAll"
+about = "a call to a method that does not exist"
+
+[[defect]]
+patch = "defects/keeps-done.patch"
+expect = "clears the done todos"
+about = "the rule is upside down, so its test fails"
+
+[[defect]]
+patch = "defects/unused-variable.patch"
+expect = "unused_local_variable"
+about = "an unused variable on an added line"
+
+[[defect]]
+patch = "defects/unformatted-file.patch"
+expect = "todo_stats.dart"
+about = "a new file not formatted with dart format"

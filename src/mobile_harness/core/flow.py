@@ -47,10 +47,11 @@ from ..providers.schemas import ROLE_SCHEMAS
 from ..redact import redact
 from ..rules.generator import render
 from ..sources import short_list
-from . import device_session, evidence, report, snapshot
+from . import device_session, evidence, metrics, report, snapshot
 from .ledger import Ledger
 from .locks import LockBusy, file_lock, pid_alive
 from .tasks import (
+    COMPONENTS,
     TERMINAL,
     TRANSITIONS,
     VERIFIED_BY,
@@ -163,6 +164,15 @@ class Harness:
             device_session.end(self.root)  # a device session lives only in its device test
         if target == State.REVIEW_READY:
             self.start_crash_capture(task)
+        if target in TERMINAL:
+            metrics.record(
+                self.paths.metrics, metrics.task_metrics(task, self.ledger.runs(task.id))
+            )
+
+    def off(self, component: str) -> bool:
+        """True when an eval run turned this part of the team off for the active task."""
+        task = self.store.active()
+        return task is not None and component in task.ablated
 
     def start_crash_capture(self, task: Task) -> None:
         """Opt-in: remember when the change was ready, so crashes while the user tests are
@@ -226,14 +236,16 @@ class Harness:
                 "\n\n## Architecture for new code (the rules above win if they conflict)"
                 f"\n\n{shape}"
             )
-        return rules + (skills.role_note(self.root, role) if role else "")
+        return rules + (
+            skills.role_note(self.root, role) if role and not self.off("skills") else ""
+        )
 
     def architecture(self) -> str:
         return architecture.rules_text(self.cfg, self.platforms())
 
     def code_map(self, role: str) -> str:
         """Bring the code map up to date (no tokens), then its part of the role's prompt."""
-        if not codemap.enabled(self.cfg) or codemap.executable() is None:
+        if self.off("code_map") or not codemap.enabled(self.cfg) or codemap.executable() is None:
             return ""
         fresh = codemap.refresh(self.root, self.cfg, self.log)
         return codemap.role_note(self.root, role, fresh=fresh)
@@ -357,6 +369,9 @@ def start_task(
         )
     task = h.store.create(title, request, task_type, size)
     task.base_head, task.base_tree, task.agent_tree = head, tree, tree
+    task.ablated = [c for c in COMPONENTS if c in (h.cfg.get("eval", {}).get("off") or [])]
+    if task.ablated:
+        task.record_decision("eval_off", components=task.ablated)
     if dirty:
         task.record_decision("continue_on_top", files=len(dirty))
     if pr is not None:
@@ -686,6 +701,12 @@ def check_step(h: Harness) -> StepResult:
     if task.state != State.CHECKING:
         return StepResult(False, f"Task {task.id} is {task.state}; nothing to check now.")
     tree = snapshot.write_tree(h.root)
+    if "checks" in task.ablated:
+        task.add_receipt("checks", tree, "SKIPPED", problems=[])
+        h.store.save(task)
+        h.log.event("check", task=task.id, status="SKIPPED")
+        message = "Checks: SKIPPED (turned off for this eval run)."
+        return StepResult(True, message, "SKIPPED", {"problems": [], "tree": tree})
     base = task.base_tree or snapshot.EMPTY_TREE
     changed = [c.path for c in snapshot.changed_files(h.root, base, tree)]
     platforms = h.platforms()
@@ -1382,7 +1403,7 @@ def _code_step_next(task: Task) -> bool:
     if task.type in (TaskType.REVIEW, TaskType.QUESTION):
         return False
     if task.state == State.CREATED:
-        return task.size == Size.S
+        return task.size == Size.S or "planner" in task.ablated
     return task.state in (
         State.APPROVED,
         State.CHANGE_REQUESTED,
@@ -1402,10 +1423,11 @@ def _pipeline_step(h: Harness, task: Task) -> StepResult | None:
             return h.block(task, _edits_message(edits))
     state = task.state
     changes_code = task.type not in (TaskType.REVIEW, TaskType.QUESTION)
-    if state == State.PLANNING or (state == State.CREATED and task.size != Size.S and changes_code):
+    no_plan = task.size == Size.S or "planner" in task.ablated
+    if state == State.PLANNING or (state == State.CREATED and not no_plan and changes_code):
         return plan_step(h)
     if state in (State.APPROVED, State.CHANGE_REQUESTED) or (
-        state == State.CREATED and task.size == Size.S and changes_code
+        state == State.CREATED and no_plan and changes_code
     ):
         fix = [h.read_text(task, "change-request.md")] if state == State.CHANGE_REQUESTED else None
         return implement_step(h, fix)
@@ -1421,7 +1443,8 @@ def _pipeline_step(h: Harness, task: Task) -> StepResult | None:
                 + result.message,
             )
         if result.ok:
-            target = State.REVIEW_READY if task.size == Size.S else State.QA
+            no_qa = task.size == Size.S or "qa" in task.ablated
+            target = State.REVIEW_READY if no_qa else State.QA
             h.move(task, target, tree=result.data["tree"])
             return result
         if task.counters["build_fix_attempts"] < h.limits.build_fix_attempts:

@@ -137,6 +137,9 @@ style = ""                # how your team writes tickets, saved with your OK
 
 [map]                     # see code-map.md
 enabled = false           # the code map: Graphify, on this computer, code only, no AI
+
+[eval]                    # only for eval runs; see evals.md. Never set it in a real project
+off = []                  # parts a task runs without: planner, qa, checks, skills, code_map
 ```
 
 Any global key can also be set per project, for example `[budget]` or `[git]`.

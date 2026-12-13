@@ -1,0 +1,8 @@
+{
+  "@@locale": "ar",
+  "appTitle": "المهام",
+  "newTodoHint": "ما المطلوب؟",
+  "addTodo": "إضافة",
+  "emptyList": "لا شيء لتفعله",
+  "remaining": "{count, plural, =0{تم كل شيء} =1{مهمة واحدة متبقية} other{{count} متبقية}}"
+}

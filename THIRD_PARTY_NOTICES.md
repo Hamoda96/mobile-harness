@@ -4,9 +4,20 @@ mobile-harness is released under the MIT License (see `LICENSE`).
 
 ## Code adapted from other projects
 
-None yet. When code from another project is adapted into this repository, its
-original copyright and license notice is reproduced in this file, next to the
-list of files that contain it.
+Only the eval fixture apps in `evals/fixtures/` start from other projects' templates:
+
+- `evals/fixtures/rn-notes/`: made with `npx @react-native-community/cli init` from the
+  React Native 0.89 template. Copyright (c) Meta Platforms, Inc. and affiliates. MIT
+  License.
+- `evals/fixtures/flutter-todo/`: made with `flutter create` (Flutter 3.50.3). Copyright
+  2014 The Flutter Authors. BSD 3-Clause License.
+- `evals/fixtures/android-shopping/`: the Gradle wrapper (`gradlew`, `gradlew.bat`,
+  `gradle/wrapper/`) and the dependency versions come from Google's
+  android/architecture-templates. Copyright The Android Open Source Project and Gradle,
+  Inc. Apache License 2.0.
+
+The app code in the fixtures (notes, to-do and shopping logic, screens, tests and
+translations) was written for mobile-harness and is MIT like the rest.
 
 ## Ideas and prior art
 

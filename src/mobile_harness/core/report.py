@@ -130,6 +130,8 @@ def review_pack(
     device: dict[str, Any] | None = None,
 ) -> str:
     lines = [f"Review pack: task {task.id}, {task.title} ({task.type}, size {task.size})", ""]
+    if task.ablated:
+        lines += [f"Eval run: turned off {', '.join(task.ablated)}.", ""]
     if plan_data and plan_data.get("you_asked"):
         lines += ["You asked:"] + [f"- {item}" for item in plan_data["you_asked"]] + [""]
     lines += ["What changed:", diff_stat.strip() or "(no file changes)", ""]

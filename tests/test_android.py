@@ -251,6 +251,15 @@ class RunChecksTests(TempHomeTestCase):
         self.assertIn("OrderTest > total() failed", result.summary())
         self.fake_gradlew(root, "SDK location not found.", 1)
         self.assertEqual(run_checks(root, plan).status, "ENVIRONMENT")
+        missing = (
+            "Plugin [id: 'com.android.application', version: '9.4.1', apply: false] was not "
+            "found in any of the following sources:"
+        )
+        script = root / "gradlew"
+        script.write_text(f"#!/bin/sh\ncat <<'EOF'\n{missing}\nEOF\nexit 1\n")
+        self.assertEqual(run_checks(root, plan).status, "ENVIRONMENT", "no network")
+        edited = plan_checks(project, ["app/build.gradle"], "debug")
+        self.assertEqual(run_checks(root, edited).status, "FAIL", "the change edited the build")
 
 
 if __name__ == "__main__":

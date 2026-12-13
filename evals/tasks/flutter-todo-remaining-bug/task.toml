@@ -1,0 +1,32 @@
+# Golden task: a bug report in the user's words; the cause is one line in the list's rules.
+fixture = "flutter-todo"
+platform = "flutter"
+type = "bugfix"
+size = "S"
+title = "The counter shows the wrong number"
+request = """
+Bug: with two to-dos and none finished, the counter says "All done". After I finish one
+it says "1 left". It should count what is left to do.
+"""
+prepare = [["flutter", "pub", "get"]]
+locales = ["en", "ar"]
+timeout_min = 30
+
+[[verify]]
+about = "the hidden acceptance test passes"
+run = ["flutter", "test", "--no-pub", "test/eval_remaining_test.dart"]
+
+[[verify]]
+about = "the existing tests still pass"
+run = ["flutter", "test", "--no-pub", "test/todo_test.dart", "test/widget_test.dart"]
+
+[[verify]]
+about = "no package was added"
+file = "pubspec.yaml"
+unchanged = true
+
+[[defect]]
+patch = "defects/weakened-test.patch"
+level = "flag"
+expect = "An existing assertion was removed"
+about = "a check removed from an existing test"
