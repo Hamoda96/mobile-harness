@@ -179,6 +179,14 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - The tester is told which test accounts it may use and how to log in. With test
   accounts, it runs on a CLI that has the harness's server, and a password it repeats is
   replaced with [REDACTED] in the saved result.
+- Flutter (v0.3): the packages of the repository and the Flutter SDK (FVM or PATH);
+  zero-token checks with `dart analyze` (errors in the code a change reaches through its
+  imports, lints only on the lines it adds), `dart format` on changed files, `flutter test`
+  on the tests the change reaches, and `flutter build apk` or `flutter build ios
+  --simulator` when the app's own native code changes. Golden differences are shown,
+  never enforced, and their pictures are moved out of the repository. Nothing runs
+  `pub get`. An ARB translation detector, the Flutter doctor, the understanding section,
+  and setup. Flutter and Dart analytics are off for the checks and every agent.
 
 ### Changed
 - SwiftUI's `Text("...")` is no longer reported as hardcoded text: it is localized by

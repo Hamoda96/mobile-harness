@@ -14,9 +14,9 @@
   <img alt="No telemetry" src="https://img.shields.io/badge/telemetry-none-brightgreen.svg">
 </p>
 
-> **Status: pre-release, built in the open.** v0.1 (the core and Android) is complete, and
-> iOS and Kotlin Multiplatform (v0.2) are being built. Flutter and React Native follow (see
-> the [roadmap](#roadmap)). It will be tried on a real app before its first release. Watch
+> **Status: pre-release, built in the open.** v0.1 (the core and Android) and v0.2 (iOS
+> and Kotlin Multiplatform) are complete, and Flutter and React Native (v0.3) are being
+> built (see the [roadmap](#roadmap)). It will be tried on a real app before its first release. Watch
 > the repository to hear when it ships.
 
 ---
@@ -91,7 +91,7 @@ flowchart LR
 | Android | ✅ | ✅ Gradle compile, lint, code style and impacted unit tests, screenshot tests, Android detectors, opt-in smoke launch and crash capture | **v0.1** |
 | iOS | ✅ | ✅ xcodebuild build and impacted test targets on a simulator, SwiftLint, iOS detectors, opt-in smoke launch and crash capture on the simulator (needs a Mac) | **v0.2** |
 | Kotlin Multiplatform | ✅ | ✅ Gradle checks on the targets each change reaches, `expect`/`actual` check, the Xcode app builds when shared code changes (Apple targets need a Mac) | **v0.2** |
-| Flutter | ✅ | `flutter analyze`, related tests, goldens | v0.3 |
+| Flutter | ✅ | ✅ `dart analyze` on the code a change reaches, `dart format`, impacted `flutter test`, goldens shown (never enforced), native builds when `android/` or `ios/` change, ARB translations | **v0.3** |
 | React Native / Expo | ✅ | `tsc`, ESLint, `jest --findRelatedTests` | v0.3 |
 
 The diff detectors (test tampering, secrets, store impact, data migrations, stack lock,
@@ -188,6 +188,7 @@ enabled = true             # the code map: Graphify, on this computer, code only
 - [Tickets](docs/tickets.md): where a project's tickets are, how the Lead reads them, the ticket language and style, and why every change asks you.
 - [Device testing](docs/device-testing.md): who tests on a device, how an agent's device test runs, test accounts for apps with a login, the proof it needs, and what the tester may never do.
 - [GitHub accounts](docs/accounts.md): personal and work accounts, what changes in a repository, the token helper, and switching back.
+- [Flutter](docs/platforms/flutter.md): packages and the FVM SDK, analyze on reached code, lints on new lines, formatting, impacted tests, goldens, native builds, ARB translations and doctor.
 - [Kotlin Multiplatform](docs/platforms/kmp.md): targets and source sets, the checks per target, what needs a Mac, the Xcode app, `expect` and `actual`, and doctor.
 
 ## Roadmap
