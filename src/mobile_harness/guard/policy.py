@@ -383,7 +383,7 @@ class Policy:
             bsd_env or any(re.fullmatch(r"-[A-Za-z]*E[A-Za-z]*", a) for a in args)
         ):
             return _deny("Showing other programs' environment can leak secrets.")
-        if program in ("mobile-harness", "mh") or (
+        if program in ("mobile-harness", "mh", "harness") or (
             program.startswith("python") and "mobile_harness" in args
         ):
             return self._harness(args)
@@ -554,6 +554,12 @@ class Policy:
                 raw,
             )
         if sub == "profiles" and action in ("add", "remove", "use"):
+            return _ask(
+                "Changing AI CLI profiles or which account a project uses needs your approval.",
+                "command",
+                raw,
+            )
+        if sub in ("claude", "codex", "agy") and (action or "--global" in args):
             return _ask(
                 "Changing AI CLI profiles or which account a project uses needs your approval.",
                 "command",
