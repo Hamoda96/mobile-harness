@@ -553,6 +553,12 @@ class Policy:
                 "command",
                 raw,
             )
+        if sub == "profiles" and action in ("add", "remove", "use"):
+            return _ask(
+                "Changing AI CLI profiles or which account a project uses needs your approval.",
+                "command",
+                raw,
+            )
         if sub == "mcp" and action in ("add", "remove"):
             return _ask(
                 "Adding or removing the agents' MCP servers needs your approval.", "command", raw

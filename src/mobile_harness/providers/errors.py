@@ -39,14 +39,17 @@ SWITCH_PROVIDER = frozenset(
     }
 )
 
+# Errors that actually represent a quota or rate limit (as opposed to auth or model config).
+LIMIT_ERRORS = frozenset({ErrorKind.USAGE_LIMIT, ErrorKind.RATE_LIMIT})
+
 # How long to leave a provider alone when the message gives no reset time.
 DEFAULT_COOLDOWN = {
     ErrorKind.USAGE_LIMIT: timedelta(minutes=60),
     ErrorKind.RATE_LIMIT: timedelta(minutes=2),
     ErrorKind.OVERLOADED: timedelta(minutes=5),
-    ErrorKind.AUTH: timedelta(hours=12),
+    ErrorKind.AUTH: timedelta(hours=1),
     ErrorKind.BILLING: timedelta(hours=12),
-    ErrorKind.MODEL_NOT_FOUND: timedelta(hours=12),
+    ErrorKind.MODEL_NOT_FOUND: timedelta(minutes=10),
     ErrorKind.NOT_INSTALLED: timedelta(hours=12),
 }
 

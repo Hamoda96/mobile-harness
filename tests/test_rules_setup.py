@@ -135,8 +135,11 @@ class WizardTests(TempHomeTestCase):
         self._gh.start()
         self._found = mock.patch("mobile_harness.mcp.connections.discover", return_value=[])
         self._found.start()
+        self._profiles = mock.patch("mobile_harness.providers.profiles.discover", return_value=[])
+        self._profiles.start()
 
     def tearDown(self) -> None:
+        self._profiles.stop()
         self._found.stop()
         self._gh.stop()
         self._env.stop()
@@ -279,3 +282,110 @@ class WizardTests(TempHomeTestCase):
         self.assertEqual(cfg["project"]["platforms"], ["android"])
         self.assertEqual(cfg["locales"]["supported"], ["en", "ar"])
         self.assertTrue(any("Translations found: ar." in line for line in said))
+
+    def test_lead_rules_require_plain_chat_plan_without_raw_json(self) -> None:
+        root = make_repo(self.tmp / "chat_rules")
+        cfg = {"lead": {"name": "Lead", "language": "Egyptian Arabic"}}
+        generator.sync_project(root, cfg)
+        agents = (root / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("Reply in Egyptian Arabic", agents)
+        self.assertIn("Never paste", agents)
+        self.assertIn("raw JSON", agents)
+        self.assertNotIn("as printed", agents)
+
+    def test_custom_profile_dir_hooks(self) -> None:
+        custom = self.tmp / "claude-work"
+        installed = generator.install_hook("claude", config_dir=custom)
+        self.assertEqual(installed, custom / "settings.json")
+        self.assertTrue(generator.hook_installed("claude", config_dir=custom))
+        self.assertTrue(generator.uninstall_hook("claude", config_dir=custom))
+        self.assertFalse(generator.hook_installed("claude", config_dir=custom))
+
+    def test_global_and_project_setup_with_provider_profiles(self) -> None:
+        from mobile_harness.providers import profiles as provider_profiles
+
+        work_dir = self.tmp / "user" / ".claude-profiles" / "work"
+        discovered = [
+            provider_profiles.Discovered(
+                "claude",
+                "work",
+                str(work_dir),
+                provider_profiles.AuthStatus(
+                    "claude", True, email="work@co.com", method="claude.ai"
+                ),
+            ),
+            provider_profiles.Discovered(
+                "agy",
+                "default",
+                "",
+                provider_profiles.AuthStatus(
+                    "agy", True, email="me@gmail.com", method="Google OAuth"
+                ),
+            ),
+        ]
+        prompter, said = scripted(
+            [
+                "claude, agy",  # allowed CLIs
+                "1",  # lead: claude
+                "Lead",
+                "Egyptian Arabic",
+                "claude",  # planner
+                "agy",  # implementer
+                "claude",  # qa
+                "",  # recommended models
+                "",  # tester
+                "n",  # commit
+                "n",  # push
+                "n",  # no GitHub accounts
+                "y",  # confirm & save detected accounts
+                "y",  # keep claude work@co.com
+                "work",  # short name for claude
+                "y",  # keep agy me@gmail.com
+                "personal",  # short name for agy
+                "n",  # no additional profile
+                "",  # debug log
+                "y",  # guard in claude (installs in default + work_dir!)
+                "n",  # guard in agy
+            ]
+        )
+        with mock.patch.object(provider_profiles, "discover", return_value=discovered):
+            global_cfg = setup_global(prompter)
+        self.assertEqual(
+            global_cfg["provider_profiles"]["claude"]["work"],
+            {"dir": str(work_dir), "email": "work@co.com"},
+        )
+        self.assertEqual(
+            global_cfg["provider_profiles"]["agy"]["personal"],
+            {"email": "me@gmail.com"},
+        )
+        self.assertEqual(global_cfg["providers"]["claude"], "work")
+        self.assertEqual(global_cfg["providers"]["agy"], "personal")
+        self.assertTrue(generator.hook_installed("claude", config_dir=work_dir))
+
+        # Project setup lets the user choose which global profile this project uses.
+        root = make_repo(self.tmp / "app_profiles")
+        (root / "settings.gradle.kts").write_text('include(":app")\n', encoding="utf-8")
+        (root / "app").mkdir()
+        (root / "app/build.gradle.kts").write_text(
+            'plugins { id("com.android.application") }\n', encoding="utf-8"
+        )
+        with mock.patch.object(
+            provider_profiles,
+            "auth_status",
+            return_value=provider_profiles.AuthStatus("claude", True, email="work@co.com"),
+        ):
+            proj_prompter, _ = scripted(
+                [
+                    "",  # architecture
+                    "",  # build type
+                    "",  # backend
+                    "",  # lint
+                    "",  # smoke launch
+                    "",  # crash capture
+                    "",  # allowed providers
+                    "1",  # claude profile: work
+                    "1",  # agy profile: personal
+                ]
+            )
+            proj_cfg = setup_project(proj_prompter, root)
+        self.assertEqual(proj_cfg["providers"], {"claude": "work", "agy": "personal"})
