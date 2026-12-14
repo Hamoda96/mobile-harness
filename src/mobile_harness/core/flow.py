@@ -40,6 +40,7 @@ from ..platforms.react_native import checks as rn_checks
 from ..platforms.results import CheckResult, Crash, DeviceTarget, Installed, SmokeResult
 from ..providers import REGISTRY
 from ..providers import models as provider_models
+from ..providers import profiles as provider_profiles
 from ..providers.base import AgentCall, Provider
 from ..providers.fallback import Health, settings_role
 from ..providers.runner import RoleOutcome, model_for, run_role
@@ -288,6 +289,7 @@ class Harness:
 
         def make_call(provider: str) -> AgentCall:
             model = chosen.get("model") if chosen.get("provider") == provider else None
+            profile = provider_profiles.selected(self.cfg, provider)
             return AgentCall(
                 role=role,
                 prompt=prompt,
@@ -298,10 +300,17 @@ class Harness:
                 schema=ROLE_SCHEMAS[role],
                 resume=previous.get("session") if previous.get("provider") == provider else None,
                 timeout_s=timeout_s or limit,
-                env={**quiet.ENV, "MOBILE_HARNESS_ROLE": role, "MOBILE_HARNESS_TASK": task.id},
+                env={
+                    **quiet.ENV,
+                    **(profile.env() if profile is not None else {}),
+                    "MOBILE_HARNESS_ROLE": role,
+                    "MOBILE_HARNESS_TASK": task.id,
+                },
                 allowed_tools=tuple(mcp.claude_agent_tools(self.root, write, device=tester))
                 if provider == "claude"
                 else (),
+                profile=profile.id if profile is not None else "",
+                expected_email=profile.email if profile is not None else "",
             )
 
         outcome = run_role(
@@ -1641,11 +1650,15 @@ def next_hint(task: Task, *, working: bool) -> str:
         State.PLANNING: run,
         State.APPROVED: run,
         State.CHANGE_REQUESTED: run,
-        State.AWAITING_ANSWERS: "Ask the user the Planner's questions (mobile-harness task show "
-        "questions), then save the answers: mobile-harness task answer -",
-        State.PLAN_READY: "Show the user the plan (mobile-harness task show plan) and ask them "
+        State.AWAITING_ANSWERS: "Read the Planner's questions (mobile-harness task show "
+        "questions) and ask the user in their language as a plain chat message (no raw JSON), "
+        "then save the answers: mobile-harness task answer -",
+        State.PLAN_READY: "Read the plan (mobile-harness task show plan) and present it to the "
+        "user in their language as a simple chat message (what they asked, what the team will "
+        "do, and how it will be verified — no raw JSON or internal commands), then ask them "
         "to approve it or say what to change.",
-        State.REVIEW_READY: "Next: mobile-harness task report",
+        State.REVIEW_READY: "Next: mobile-harness task report (present a clear summary in the "
+        "user's language; never dump raw JSON).",
         State.BLOCKED: "Tell the user why it stopped and ask what to do: try again "
         "(mobile-harness task retry), change the plan, waive, roll back or cancel.",
     }
