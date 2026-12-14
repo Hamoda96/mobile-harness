@@ -30,6 +30,8 @@ from .platforms.flutter import doctor as flutter_doctor
 from .platforms.ios import doctor as ios_doctor
 from .platforms.react_native import doctor as rn_doctor
 from .providers import REGISTRY
+from .providers import profiles as provider_profiles
+from .providers.errors import LIMIT_ERRORS, ErrorKind
 from .providers.fallback import Health
 from .rules import generator
 
@@ -55,6 +57,69 @@ def _flags_ok(provider_name: str) -> tuple[bool, list[str]]:
         text = provider.help_text(*sub.split()) if sub else provider.help_text()
         missing += [flag for flag in flags if not re.search(re.escape(flag) + r"\b", text)]
     return not missing, missing
+
+
+def cooldown_lines(health: Health, name: str) -> list[Line]:
+    """Any active cooldown for `name` (default or named profiles), labeled by its real cause."""
+    lines: list[Line] = []
+    prefix = f"{name}:"
+    keys = [k for k in sorted(health.entries()) if k == name or k.startswith(prefix)]
+    for key in keys:
+        profile = key.split(":", 1)[1] if ":" in key else ""
+        until = health.cooling_until(name, profile=profile)
+        if until is None:
+            continue
+        reason = health.reason(name, profile=profile) or "error"
+        detail = health.detail(name, profile=profile)
+        model = health.model(name, profile=profile)
+        who = f"{name} ({profile})" if profile else name
+        when = f"{until.astimezone():%H:%M}"
+        reset_cmd = f"mobile-harness providers reset {name}"
+        if reason in LIMIT_ERRORS:
+            lines.append(
+                Line(
+                    None,
+                    f"{who} limit",
+                    f"resting until {when} ({reason})",
+                    f"If the limit already reset: {reset_cmd}",
+                )
+            )
+        elif reason == ErrorKind.MODEL_NOT_FOUND:
+            if model and detail:
+                extra = f" ({model}: {detail})"
+            elif detail or model:
+                extra = f" ({detail or model})"
+            else:
+                extra = ""
+            lines.append(
+                Line(
+                    None,
+                    f"{who} model",
+                    f"model not available{extra}; paused until {when}",
+                    f"Check `mobile-harness models` or update {name}, then run: {reset_cmd}",
+                )
+            )
+        elif reason == ErrorKind.AUTH:
+            extra = f": {detail}" if detail else ""
+            lines.append(
+                Line(
+                    None,
+                    f"{who} auth",
+                    f"sign-in failed{extra}; paused until {when}",
+                    f"Sign in again, then run: {reset_cmd}",
+                )
+            )
+        else:
+            extra = f": {detail}" if detail else ""
+            lines.append(
+                Line(
+                    None,
+                    f"{who} status",
+                    f"paused until {when} ({reason}{extra})",
+                    f"Run: {reset_cmd}",
+                )
+            )
+    return lines
 
 
 def global_checks() -> list[Line]:
@@ -117,15 +182,10 @@ def global_checks() -> list[Line]:
             )
         if name == "agy":
             lines += agy_quota_lines(provider)
-        until = health.cooling_until(name)
-        if until:
-            lines.append(
-                Line(
-                    None,
-                    f"{name} limit",
-                    f"resting until {until.astimezone():%H:%M} ({health.reason(name)})",
-                )
-            )
+        for ok, detail, fix in provider_profiles.global_lines(cfg, name, exe=provider.executable()):
+            head, sep, rest = detail.partition(": ")
+            lines.append(Line(ok, head if sep else name, rest if sep else detail, fix))
+        lines += cooldown_lines(health, name)
     return lines
 
 
@@ -265,6 +325,9 @@ def project_checks(start: Path | None = None) -> list[Line]:
     lines += [
         Line(ok, "account", detail, fix) for ok, detail, fix in accounts.doctor_lines(root, cfg)
     ]
+    for ok, detail, fix in provider_profiles.project_lines(cfg):
+        head, sep, rest = detail.partition(": ")
+        lines.append(Line(ok, head if sep else "profile", rest if sep else detail, fix))
     lines += [
         Line(ok, "tickets", detail, fix) for ok, detail, fix in tickets.doctor_lines(root, cfg)
     ]

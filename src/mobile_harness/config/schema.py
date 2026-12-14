@@ -116,6 +116,10 @@ DEFAULT_GLOBAL: dict[str, Any] = {
     "privacy": {"allowed_providers": list(PROVIDERS)},
     # accounts.<id> = {login, name, email, host, ssh_key}. No tokens: gh keeps them.
     "accounts": {},
+    # provider_profiles.<provider>.<id> = {dir, email}. Tokens stay in each CLI, never here.
+    "provider_profiles": {provider: {} for provider in PROVIDERS},
+    # providers.<provider> = default profile id for that CLI ("" = CLI default).
+    "providers": {provider: "" for provider in PROVIDERS},
     # connections.<name> = your own MCP server; secrets are references (secret:<name>).
     "connections": {},
 }
@@ -214,9 +218,10 @@ def validate(cfg: dict[str, Any]) -> list[str]:
     problems += accounts.problems(cfg)
     problems += connections.problems(cfg)
     problems += tickets.problems(cfg)
-    from ..providers import models  # late: the providers package imports this module
+    from ..providers import models, profiles  # late: the providers package imports this module
 
     problems += models.problems(cfg)
+    problems += profiles.problems(cfg)
     return problems
 
 

@@ -169,6 +169,16 @@ def hook_files(home: Path | None = None) -> dict[str, Path]:
     }
 
 
+def hook_file(cli: str, home: Path | None = None, *, config_dir: Path | None = None) -> Path:
+    """Hook file for `cli`, or inside a custom `config_dir` (CLAUDE_CONFIG_DIR / CODEX_HOME)."""
+    if config_dir is not None:
+        if cli == "claude":
+            return config_dir / "settings.json"
+        if cli == "codex":
+            return config_dir / "hooks.json"
+    return hook_files(home)[cli]
+
+
 def _load_json(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
@@ -210,8 +220,8 @@ def _has_our_hook(entries: Any) -> bool:
     return isinstance(entries, list) and len(_without_our_hooks(entries)) != len(entries)
 
 
-def install_hook(cli: str, home: Path | None = None) -> Path:
-    path = hook_files(home)[cli]
+def install_hook(cli: str, home: Path | None = None, *, config_dir: Path | None = None) -> Path:
+    path = hook_file(cli, home, config_dir=config_dir)
     data = _load_json(path)
     if cli == "agy":
         data[AGY_GROUP] = {"enabled": True, "PreToolUse": [_our_entry(cli)]}
@@ -231,8 +241,8 @@ def install_hook(cli: str, home: Path | None = None) -> Path:
     return path
 
 
-def uninstall_hook(cli: str, home: Path | None = None) -> bool:
-    path = hook_files(home)[cli]
+def uninstall_hook(cli: str, home: Path | None = None, *, config_dir: Path | None = None) -> bool:
+    path = hook_file(cli, home, config_dir=config_dir)
     if not path.exists():
         return False
     data = _load_json(path)
@@ -259,8 +269,8 @@ def uninstall_hook(cli: str, home: Path | None = None) -> bool:
     return before != len(hooks.get("PreToolUse", []))
 
 
-def hook_installed(cli: str, home: Path | None = None) -> bool:
-    path = hook_files(home)[cli]
+def hook_installed(cli: str, home: Path | None = None, *, config_dir: Path | None = None) -> bool:
+    path = hook_file(cli, home, config_dir=config_dir)
     try:
         data = _load_json(path)
     except (OSError, ValueError):
