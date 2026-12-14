@@ -14,7 +14,7 @@ from ...detectors.base import DiffContext, Finding, Severity
 from ...paths import global_state_dir
 from .. import kmp
 from ..results import CheckResult, Problem
-from .project import AndroidProject, Module, variant_task_name
+from .project import AndroidProject, Module, is_locale_qualifier, variant_task_name
 
 ROOT_BUILD_FILES = (
     "build.gradle",
@@ -113,15 +113,14 @@ def plan_checks(
     style: bool = True,
 ) -> CheckPlan:
     plan = CheckPlan(changed_files=list(changed_files))
-    build_logic = any(
-        path in ROOT_BUILD_FILES or path.startswith(("buildSrc/", "build-logic/", "gradle/"))
-        for path in changed_files
-    )
+    build_logic = any(project.is_shared_build_file(path) for path in changed_files)
     changed: set[str] = set()
     for path in changed_files:
         module = project.module_for(path)
         if module is not None:
             changed.add(module.path)
+        for applying in project.modules_applying(path):
+            changed.add(applying.path)
     if build_logic:
         changed = set(project.modules)
         plan.why.update({m: "build setup changed" for m in changed})
@@ -421,25 +420,36 @@ def run_checks(
     return CheckResult(status, plan, problems, result.duration_s, tail, notes)
 
 
-STRING_NAME = re.compile(r"<(?:string|plurals|string-array)\s+name=\"([^\"]+)\"")
+STRING_NAME = re.compile(r"<(?:string|plurals|string-array)\s+[^>]*\bname=\"([^\"]+)\"")
+NON_TRANSLATABLE = re.compile(r"\btranslatable\s*=\s*[\"']false[\"']")
+VALUES_RES_PATH = re.compile(
+    r"^(?P<res>(?:.+/)?res(?:[-_][^/]+)?(?:/[^/]+)*)/values/(?P<file>[^/]+\.xml)$"
+)
 
 
 def strings_parity(ctx: DiffContext) -> list[Finding]:
     """New strings must exist in every translation the module already has (e.g. Arabic)."""
     findings: list[Finding] = []
     for change in ctx.changes:
-        match = re.match(r"(?P<res>.*/res)/values/(?P<file>[^/]+\.xml)$", change.path)
+        match = VALUES_RES_PATH.match(change.path)
         if not match or change.status == "D":
             continue
-        added = [n for _, t in change.added if (m := STRING_NAME.search(t)) for n in [m.group(1)]]
+        added = [
+            m.group(1)
+            for _, t in change.added
+            if not NON_TRANSLATABLE.search(t) and (m := STRING_NAME.search(t))
+        ]
         if not added:
             continue
         res, file_name = match["res"], match["file"]
         locales = sorted(
             {
-                path.split("/")[-2]
+                folder
                 for path in ctx.base_files
-                if path.startswith(f"{res}/values-") and path.endswith(f"/{file_name}")
+                if path.startswith(f"{res}/values-")
+                and path.endswith(f"/{file_name}")
+                and len(path.split("/")) == len(change.path.split("/"))
+                and is_locale_qualifier((folder := path.split("/")[-2]).removeprefix("values-"))
             }
         )
         for locale in locales:

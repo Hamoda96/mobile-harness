@@ -106,22 +106,48 @@ def detect(root: Path) -> Detection:
                 result.evidence["react-native"].append("Expo project")
 
     gradle_files = [p for p in files if p.name in ("build.gradle", "build.gradle.kts")]
-    gradle_text = "\n".join(_read(p) for p in gradle_files)
+    gradle_text = "\n".join(
+        line
+        for p in gradle_files
+        for line in _read(p).splitlines()
+        if not re.search(r"\bapply\s*\(?\s*false\b", line)
+    )
     settings = [n for n in names if n in ("settings.gradle", "settings.gradle.kts")]
     hybrid = {"flutter", "react-native"} & set(result.platforms)
-    if re.search(
-        r"kotlin\(\s*\"multiplatform\"\s*\)|org\.jetbrains\.kotlin\.multiplatform|"
-        r"kotlinMultiplatform",
-        gradle_text,
-    ):
-        result.add("kmp", "a Gradle module applies the Kotlin Multiplatform plugin")
-    if (
-        not hybrid
-        and settings
-        and re.search(
-            r"com\.android\.(application|library)|androidApplication|androidLibrary", gradle_text
+    project = None
+    if settings and not hybrid:
+        from .android import project as android_project
+
+        project = android_project.load(root)
+    has_kmp = (
+        project is not None and any("kmp" in m.plugins for m in project.modules.values())
+    ) or bool(
+        re.search(
+            r"kotlin\(\s*[\"']multiplatform[\"']\s*\)|org\.jetbrains\.kotlin\.multiplatform|"
+            r"kotlin\.multiplatform\b|kotlinMultiplatform",
+            gradle_text,
         )
-    ):
+    )
+    if has_kmp:
+        result.add("kmp", "a Gradle module applies the Kotlin Multiplatform plugin")
+    has_android = (
+        project is not None
+        and (
+            any(m.is_android for m in project.modules.values())
+            or any(
+                (m.dir / "src" / src_set / "AndroidManifest.xml").is_file()
+                for m in project.modules.values()
+                for src_set in ("main", "androidMain")
+            )
+        )
+    ) or bool(
+        re.search(
+            r"com\.android\.(?:application|library|kotlin\.multiplatform\.library)|"
+            r"android\.(?:application|library)\b|androidApplication|androidLibrary",
+            gradle_text,
+        )
+    )
+    if not hybrid and settings and has_android:
         result.add("android", f"{settings[0]} with Android Gradle modules")
 
     xcode = [n for n in names if n.endswith((".xcodeproj", ".xcworkspace"))]

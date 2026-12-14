@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 from ...sources import Sources, plural, short_list
+from . import gradle
 from .project import AndroidProject
 
 # (group, name, pattern). Patterns run on build files, convention plugins and version
@@ -89,13 +90,35 @@ MIGRATION = re.compile(r"\bMigration\s*\(\s*\d+\s*,\s*\d+\s*\)")
 AUTO_MIGRATION = re.compile(r"\bAutoMigration\s*\(")
 
 
-def build_text(sources: Sources) -> str:
-    """Build files, convention plugins and version catalogs, with catalog entries as x:y."""
-    files = sources.files("build.gradle.kts", "build.gradle", ".versions.toml")
+def _build_logic_prefixes(root: Path, project: AndroidProject | None) -> tuple[str, ...]:
+    prefixes = {"buildSrc/", "build-logic/"}
+    resolved_root = root.resolve()
+    if project is not None:
+        for bdir in project.included_builds:
+            try:
+                rel = bdir.resolve().relative_to(resolved_root).as_posix()
+            except ValueError:
+                continue
+            if rel and rel != ".":
+                prefixes.add(rel.rstrip("/") + "/")
+    return tuple(sorted(prefixes))
+
+
+def _in_build_logic(rel: str, prefixes: tuple[str, ...]) -> bool:
+    if rel.startswith(prefixes):
+        return True
+    parts = rel.split("/")[:-1]
+    return any(p == "buildSrc" or p == "build-logic" or p.endswith("-build-logic") for p in parts)
+
+
+def build_text(sources: Sources, project: AndroidProject | None = None) -> str:
+    """Build files, convention plugins, script plugins and version catalogs."""
+    files = sources.files(".gradle", ".gradle.kts", ".versions.toml")
+    prefixes = _build_logic_prefixes(sources.root, project)
     plugins = [
         f
-        for f in sources.files(".kt", ".kts")
-        if f.rel.startswith(("buildSrc/", "build-logic/")) and f not in files
+        for f in sources.files(".kt", ".kts", ".java", ".groovy")
+        if _in_build_logic(f.rel, prefixes) and f not in files
     ]
     text = "\n".join(f.text for f in [*files, *plugins])
     return text + "\n" + "\n".join(f"{g}:{n}" for g, n in CATALOG_ENTRY.findall(text))
@@ -156,9 +179,20 @@ def codegen(project: AndroidProject, sources: Sources) -> list[str]:
         modules = sorted(m.path for m in project.modules.values() if plugin in m.plugins)
         if modules:
             lines.append(f"{label} in {short_list(modules)} [detected]")
-    for f in sources.files("build.gradle.kts", "build.gradle"):
+    by_label: dict[str, list[str]] = {}
+    for path in sorted(project.modules):
+        active = gradle.strip_apply_false(project.effective_build_text(path))
         for label, pattern in CODEGEN.items():
-            if re.search(pattern, f.text):
+            if re.search(pattern, active):
+                by_label.setdefault(label, []).append(path)
+    for label, modules in by_label.items():
+        lines.append(f"{label} in {short_list(modules)} [detected]")
+    for f in sources.files("build.gradle.kts", "build.gradle"):
+        if project.module_for(f.rel) is not None:
+            continue
+        active = gradle.strip_apply_false(gradle.strip_comments(f.text))
+        for label, pattern in CODEGEN.items():
+            if label not in by_label and re.search(pattern, active):
                 module = "/".join(f.rel.split("/")[:-1]) or "the root project"
                 line = f"{label} in {module} [detected]"
                 if line not in lines:
@@ -226,7 +260,7 @@ def database(project: AndroidProject, sources: Sources) -> list[str]:
 def describe(root: Path, project: AndroidProject, sources: Sources | None = None) -> list[str]:
     """Markdown lines for the understanding file."""
     sources = sources or Sources(root)
-    text = build_text(sources)
+    text = build_text(sources, project)
     lines = ["", "## Stack [detected]"]
     found = libraries(text)
     lines += [f"- {group}: {', '.join(names)}" for group, names in found.items()] or [
