@@ -255,3 +255,27 @@ class WizardTests(TempHomeTestCase):
         )
         self.assertTrue(any(line.startswith("Code style: ktlint.") for line in said))
         self.assertTrue(any(line.startswith("Screenshot tests: Roborazzi.") for line in said))
+
+    def test_project_setup_finds_nested_android_strings_locales(self) -> None:
+        root = make_repo(self.tmp / "nested_app")
+        (root / "settings.gradle.kts").write_text(
+            'include(":android-app", ":presentation-welcome")\n'
+            'project(":android-app").projectDir = file("android/app")\n'
+            'project(":presentation-welcome").projectDir = file("presentation/welcome")\n',
+            encoding="utf-8",
+        )
+        (root / "android/app").mkdir(parents=True)
+        (root / "android/app/build.gradle.kts").write_text(
+            'plugins { id("com.android.application") }\n', encoding="utf-8"
+        )
+        values = root / "presentation/welcome/src/main/res/values-ar"
+        values.mkdir(parents=True)
+        (values / "strings.xml").write_text("<resources/>\n", encoding="utf-8")
+        night = root / "presentation/welcome/src/main/res/values-night"
+        night.mkdir(parents=True)
+        (night / "strings.xml").write_text("<resources/>\n", encoding="utf-8")
+        prompter, said = scripted([])
+        cfg = setup_project(prompter, root)
+        self.assertEqual(cfg["project"]["platforms"], ["android"])
+        self.assertEqual(cfg["locales"]["supported"], ["en", "ar"])
+        self.assertTrue(any("Translations found: ar." in line for line in said))
