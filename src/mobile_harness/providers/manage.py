@@ -388,6 +388,7 @@ def manage_provider(
     root: Path | None,
     *,
     runner: Callable[..., Any] = subprocess.run,
+    back_label: str = DONE,
 ) -> int:
     """Interactive menu for `harness claude|codex|agy`."""
     while True:
@@ -407,10 +408,10 @@ def manage_provider(
         if saved:
             options.append(LOGIN_ACCOUNT)
             options.append(REMOVE_ACCOUNT)
-        options.append(DONE)
+        options.append(back_label)
 
-        choice = p.choose(f"Manage {provider}:", options, DONE)
-        if choice == DONE:
+        choice = p.choose(f"Manage {provider}:", options, back_label)
+        if choice == back_label:
             return 0
         if choice == SWITCH_PROJECT and root is not None:
             global_def = profiles.selected_id(global_cfg, provider)
