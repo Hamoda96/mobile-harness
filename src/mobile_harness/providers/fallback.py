@@ -14,12 +14,23 @@ from typing import Any
 
 from ..config.schema import VENDOR
 from ..paths import global_state_dir
+from . import profiles
 from .base import Provider
-from .errors import DEFAULT_COOLDOWN, ErrorKind
+from .errors import DEFAULT_COOLDOWN, LIMIT_ERRORS, ErrorKind
 
 FLAP_WINDOW = timedelta(minutes=5)
 FLAP_COUNT = 3
 FLAP_COOLDOWN = timedelta(minutes=15)
+
+
+def health_key(provider: str, profile: str = "") -> str:
+    """Storage key in providers.json: bare provider for default, `provider:profile` otherwise."""
+    return f"{provider}:{profile}" if profile else provider
+
+
+def _one_line(text: str, limit: int = 160) -> str:
+    compact = " ".join((text or "").split())
+    return compact[:limit]
 
 
 class Health:
@@ -38,17 +49,32 @@ class Health:
         tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
         os.replace(tmp, self.path)
 
-    def cooling_until(self, provider: str, now: datetime | None = None) -> datetime | None:
+    def entries(self) -> dict[str, dict[str, Any]]:
+        data = self._load()
+        return {k: v for k, v in data.items() if isinstance(v, dict) and v}
+
+    def entry(self, provider: str, *, profile: str = "") -> dict[str, Any]:
+        raw = self._load().get(health_key(provider, profile))
+        return raw if isinstance(raw, dict) else {}
+
+    def cooling_until(
+        self, provider: str, now: datetime | None = None, *, profile: str = ""
+    ) -> datetime | None:
         now = now or datetime.now(UTC)
-        entry = self._load().get(provider) or {}
-        until = entry.get("cooldown_until")
+        until = self.entry(provider, profile=profile).get("cooldown_until")
         if not until:
             return None
         stamp = datetime.fromisoformat(until)
         return stamp if stamp > now else None
 
-    def reason(self, provider: str) -> str | None:
-        return (self._load().get(provider) or {}).get("reason")
+    def reason(self, provider: str, *, profile: str = "") -> str | None:
+        return self.entry(provider, profile=profile).get("reason")
+
+    def detail(self, provider: str, *, profile: str = "") -> str:
+        return str(self.entry(provider, profile=profile).get("detail") or "")
+
+    def model(self, provider: str, *, profile: str = "") -> str:
+        return str(self.entry(provider, profile=profile).get("model") or "")
 
     def mark_failure(
         self,
@@ -56,10 +82,15 @@ class Health:
         kind: ErrorKind,
         retry_at: datetime | None = None,
         now: datetime | None = None,
+        *,
+        profile: str = "",
+        detail: str = "",
+        model: str | None = None,
     ) -> datetime:
         now = now or datetime.now(UTC)
         data = self._load()
-        entry = data.setdefault(provider, {})
+        key = health_key(provider, profile)
+        entry = data.setdefault(key, {})
         recent = [
             stamp
             for stamp in entry.get("failures", [])
@@ -69,25 +100,46 @@ class Health:
         until = retry_at or now + DEFAULT_COOLDOWN.get(kind, timedelta(minutes=5))
         if len(recent) >= FLAP_COUNT:
             until = max(until, now + FLAP_COOLDOWN)
-        entry.update(
-            {"failures": recent[-10:], "cooldown_until": until.isoformat(), "reason": str(kind)}
-        )
+        updated: dict[str, Any] = {
+            "failures": recent[-10:],
+            "cooldown_until": until.isoformat(),
+            "reason": str(kind),
+        }
+        if cleaned := _one_line(detail):
+            updated["detail"] = cleaned
+        if model:
+            updated["model"] = model
+        entry.clear()
+        entry.update(updated)
         self._save(data)
         return until
 
-    def mark_success(self, provider: str) -> None:
+    def mark_success(self, provider: str, *, profile: str = "") -> None:
         data = self._load()
-        if provider in data:
-            data[provider] = {}
+        key = health_key(provider, profile)
+        if key in data:
+            data[key] = {}
             self._save(data)
 
-    def clear(self, provider: str | None = None) -> None:
+    def clear(self, provider: str | None = None, *, profile: str = "") -> int:
+        """Clear cooldown state. Returns how many entries were cleared."""
         data = self._load()
         if provider is None:
-            data = {}
-        else:
-            data.pop(provider, None)
+            cleared = sum(1 for v in data.values() if isinstance(v, dict) and v)
+            self._save({})
+            return cleared
+        if profile:
+            key = health_key(provider, profile)
+            had = bool(data.pop(key, None))
+            self._save(data)
+            return 1 if had else 0
+        prefix = f"{provider}:"
+        keys = [k for k in data if k == provider or k.startswith(prefix)]
+        cleared = sum(1 for k in keys if isinstance(data.get(k), dict) and data[k])
+        for k in keys:
+            data.pop(k, None)
         self._save(data)
+        return cleared
 
 
 # Roles that use another role's settings (providers and models): the device tester is
@@ -125,6 +177,7 @@ def candidates(
     order: list[str] = []
     notes: list[str] = []
     for name in chain:
+        profile = profiles.selected_id(cfg, name)
         if name not in registry:
             notes.append(f"{name}: unknown provider")
         elif name not in allowed:
@@ -133,9 +186,14 @@ def candidates(
             notes.append(f"{name}: {only_why}")
         elif check_installed and registry[name].executable() is None:
             notes.append(f"{name}: not installed")
-        elif (until := health.cooling_until(name)) is not None:
+        elif (until := health.cooling_until(name, profile=profile)) is not None:
             local = until.astimezone().strftime("%H:%M")
-            notes.append(f"{name}: resting until {local} ({health.reason(name)})")
+            why = health.reason(name, profile=profile) or "error"
+            detail = health.detail(name, profile=profile)
+            verb = "resting" if why in LIMIT_ERRORS else "paused"
+            extra = f": {detail}" if detail and why not in LIMIT_ERRORS else ""
+            label = f"{name} ({profile})" if profile else name
+            notes.append(f"{label}: {verb} until {local} ({why}{extra})")
         elif name not in order:
             order.append(name)
     if author_vendor:

@@ -172,6 +172,32 @@ class AgyProvider(Provider):
         return buckets or None
 
     def precheck(self, call: AgentCall) -> AgentResult | None:
+        if call.expected_email:
+            from . import profiles
+
+            status = profiles.auth_status(self.name, exe=self.executable())
+            if status.logged_in is False:
+                return AgentResult(
+                    self.name,
+                    ok=False,
+                    error=ErrorKind.AUTH,
+                    error_message=(
+                        f"agy is not signed in (this project uses {call.expected_email}). "
+                        "Run: agy login"
+                    ),
+                )
+            if (
+                status.logged_in is True
+                and status.email
+                and status.email.lower() != call.expected_email.lower()
+            ):
+                return AgentResult(
+                    self.name,
+                    ok=False,
+                    error=ErrorKind.AUTH,
+                    error_message=f"agy is signed in as {status.email}, but this project uses "
+                    f"{call.expected_email}. Run: agy logout && agy login",
+                )
         buckets = self.usage()
         empty = blocking(buckets or [], call.model)
         if not empty:

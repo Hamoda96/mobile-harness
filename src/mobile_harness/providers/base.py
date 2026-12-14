@@ -40,6 +40,8 @@ class AgentCall:
     allowed_commands: tuple[str, ...] = READ_ONLY_COMMANDS
     allowed_tools: tuple[str, ...] = ()  # MCP tools it may use without asking
     env: dict[str, str] = field(default_factory=dict)
+    profile: str = ""  # selected profile id from [provider_profiles.<provider>], "" = CLI default
+    expected_email: str = ""  # expected signed-in email (verified before a run when set)
 
 
 @dataclass

@@ -9,6 +9,7 @@ from typing import Any
 from ..config.schema import VENDOR
 from ..core.ledger import Ledger, Run
 from ..debuglog import DebugLog
+from . import profiles
 from .base import AgentCall, AgentResult, Provider
 from .errors import SWITCH_PROVIDER, ErrorKind
 from .fallback import Health, candidates, settings_role
@@ -36,13 +37,20 @@ class RoleOutcome:
 
     def explain(self) -> str:
         """One plain line for the Lead to tell the user."""
+        detailed = {str(ErrorKind.MODEL_NOT_FOUND), str(ErrorKind.AUTH)}
+
+        def _fmt(attempt: dict[str, Any], sep: str) -> str:
+            err = attempt["error"]
+            msg = " ".join(str(attempt.get("message") or "").split())[:120]
+            suffix = f" ({msg})" if msg and err in detailed else ""
+            return f"{attempt['provider']}{sep}{err}{suffix}"
+
         if self.ok:
             moved = [a for a in self.attempts if not a["ok"]]
             if moved:
-                first = moved[0]
-                return f"{first['provider']} {first['error']}; continued on {self.provider}."
+                return f"{_fmt(moved[0], ' ')}; continued on {self.provider}."
             return f"Done on {self.provider}."
-        parts = [f"{a['provider']}: {a['error']}" for a in self.attempts]
+        parts = [_fmt(a, ": ") for a in self.attempts]
         parts += self.skipped
         return "No provider could run this step. " + "; ".join(parts)
 
@@ -87,10 +95,16 @@ def run_role(
     for name in order:
         provider = registry[name]
         call = make_call(name)
+        profile = call.profile or profiles.selected_id(cfg, name)
         blocked = provider.precheck(call)
         if blocked is not None:
             until = health.mark_failure(
-                name, blocked.error or ErrorKind.USAGE_LIMIT, blocked.retry_at
+                name,
+                blocked.error or ErrorKind.USAGE_LIMIT,
+                blocked.retry_at,
+                profile=profile,
+                detail=blocked.error_message,
+                model=call.model,
             )
             outcome.attempts.append(
                 {
@@ -106,6 +120,7 @@ def run_role(
                 task=task_id,
                 role=role,
                 provider=name,
+                profile=profile or None,
                 error=str(blocked.error),
                 before_run=True,
                 resting_until=until.isoformat(),
@@ -133,18 +148,31 @@ def run_role(
         )
         outcome.result = result
         if result.ok:
-            health.mark_success(name)
+            health.mark_success(name, profile=profile)
             outcome.same_vendor_review = bool(author_vendor and VENDOR.get(name) == author_vendor)
             return outcome
         if result.error in SWITCH_PROVIDER:
-            until = health.mark_failure(name, result.error, result.retry_at)
+            # A bad explicit model name should not lock out the whole provider for other tasks.
+            skip_cooldown = result.error == ErrorKind.MODEL_NOT_FOUND and bool(call.model)
+            until_iso = None
+            if not skip_cooldown:
+                until = health.mark_failure(
+                    name,
+                    result.error,
+                    result.retry_at,
+                    profile=profile,
+                    detail=result.error_message,
+                    model=call.model,
+                )
+                until_iso = until.isoformat()
             log.event(
                 "fallback",
                 task=task_id,
                 role=role,
                 provider=name,
+                profile=profile or None,
                 error=str(result.error),
-                resting_until=until.isoformat(),
+                resting_until=until_iso,
             )
             continue
         return outcome

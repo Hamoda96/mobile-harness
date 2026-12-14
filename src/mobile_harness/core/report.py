@@ -25,7 +25,10 @@ def questions(task: Task, data: dict[str, Any], max_rounds: int) -> str:
         f"{task.counters['question_rounds']} of {max_rounds})."
     ]
     lines += [f"{i}. {q}" for i, q in enumerate(data.get("questions", []), start=1)]
-    lines.append("Next: ask the user, then `mobile-harness task answer -` with their answers.")
+    lines.append(
+        "Next (Lead only — present these questions to the user in their language as a plain "
+        "chat message, never raw JSON): then save answers with `mobile-harness task answer -`."
+    )
     return "\n".join(lines)
 
 
@@ -46,7 +49,9 @@ def plan(task: Task, data: dict[str, Any]) -> str:
         lines += ["", "Risks:"] + [f"- {r}" for r in data["risks"]]
     lines += [
         "",
-        "Next: show this to the user. If they approve: `mobile-harness task approve`. "
+        "Next (Lead only — do not paste raw JSON or these commands): present this plan to the "
+        "user in their language as a simple chat message (what they asked, what the team will "
+        "do, and how it will be verified). If they approve: `mobile-harness task approve`. "
         "To change it: `mobile-harness task revise -` with their feedback.",
     ]
     return "\n".join(lines)
