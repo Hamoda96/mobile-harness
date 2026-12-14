@@ -92,7 +92,9 @@ DEFAULT_GLOBAL: dict[str, Any] = {
     },
     # allowed_models.<provider> = the models the Lead may pick for a role, with a reason.
     "allowed_models": {provider: [] for provider in PROVIDERS},
-    "budget": {"S": 60000, "M": 400000, "L": 1200000},
+    # Token budget caps are off by default (spend is still tracked and shown per agent).
+    # Set budget.enabled = true to enforce a hard stop when budget.<S|M|L> (> 0) is reached.
+    "budget": {"enabled": False, "S": 60000, "M": 400000, "L": 1200000},
     "limits": {
         "qa_rounds": 2,
         "build_fix_attempts": 3,
@@ -207,10 +209,15 @@ def validate(cfg: dict[str, Any]) -> list[str]:
             problems.append(f"eval.off has an unknown part: {part}")
     if not isinstance(cfg.get("map", {}).get("enabled", False), bool):
         problems.append("map.enabled must be true or false")
+    budget_cfg = cfg.get("budget", {})
+    if not isinstance(budget_cfg.get("enabled", False), bool):
+        problems.append("budget.enabled must be true or false")
     for size in SIZES:
-        value = cfg.get("budget", {}).get(size)
-        if value is not None and (not isinstance(value, int) or value <= 0):
-            problems.append(f"budget.{size} must be a positive whole number of tokens")
+        value = budget_cfg.get(size)
+        if value is not None and (
+            not isinstance(value, int) or isinstance(value, bool) or value < 0
+        ):
+            problems.append(f"budget.{size} must be 0 (no limit) or a positive whole number")
     problems += architecture.problems(cfg)
     from .. import accounts, tickets  # late: they import the core, which imports this module
     from ..mcp import connections

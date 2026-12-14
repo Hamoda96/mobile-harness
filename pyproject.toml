@@ -42,6 +42,7 @@ Changelog = "https://github.com/Hamoda96/mobile-harness/blob/main/CHANGELOG.md"
 [project.scripts]
 mobile-harness = "mobile_harness.cli:main"
 mh = "mobile_harness.cli:main"
+harness = "mobile_harness.cli:main"
 
 [tool.hatch.version]
 path = "src/mobile_harness/__init__.py"

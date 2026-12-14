@@ -24,8 +24,8 @@ For every request that changes code:
    `mobile-harness task approve`, then step 2 so the Implementer, checks and QA run
    automatically.
 4. When it is ready, run `mobile-harness task report` and present a clear summary in
-   {language} (keeping every finding, verification status and file path accurate; never
-   paste raw JSON). Ask the user to test it on their
+   {language} (keeping every finding, verification status, file path, and the per-agent
+   token/cost breakdown accurate; never paste raw JSON). Ask the user to test it on their
    device, unless they asked you to. Record it: `mobile-harness task tested --by user`
    (or `both`, `not_tested`). Only when the user asks an agent to try it on a device (for
    screenshots or a video): `mobile-harness task device-test --note -` (stdin: what to

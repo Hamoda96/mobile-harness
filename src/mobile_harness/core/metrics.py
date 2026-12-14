@@ -36,6 +36,7 @@ def task_metrics(task: Task, runs: list[dict[str, Any]]) -> dict[str, Any]:
     """The numbers for one task, from its history and its agent runs."""
     total = Usage()
     providers: dict[str, int] = {}
+    profiles: dict[str, int] = {}
     roles: dict[str, int] = {}
     agent_seconds = 0.0
     failed_runs = 0
@@ -43,8 +44,11 @@ def task_metrics(task: Task, runs: list[dict[str, Any]]) -> dict[str, Any]:
         usage = Usage(**run.get("usage", {}))
         total = total + usage
         provider = str(run.get("provider", "?"))
+        profile = str(run.get("profile") or "")
         role = str(run.get("role", "?"))
         providers[provider] = providers.get(provider, 0) + usage.billable_tokens
+        prof_key = f"{provider}:{profile}" if profile else provider
+        profiles[prof_key] = profiles.get(prof_key, 0) + usage.billable_tokens
         roles[role] = roles.get(role, 0) + usage.billable_tokens
         agent_seconds += float(run.get("duration_s") or 0.0)
         if run.get("status") != "ok":
@@ -63,6 +67,7 @@ def task_metrics(task: Task, runs: list[dict[str, Any]]) -> dict[str, Any]:
         "cache_read_tokens": total.cache_read_tokens,
         "cost_usd": round(total.cost_usd, 4) if total.cost_usd is not None else None,
         "tokens_by_provider": providers,
+        "tokens_by_profile": profiles,
         "tokens_by_role": roles,
         "agent_runs": len(runs),
         "failed_runs": failed_runs,
@@ -109,15 +114,19 @@ def _median(values: list[float]) -> float:
 def summary(items: list[dict[str, Any]]) -> dict[str, Any]:
     """Totals and medians over tasks (closed and cancelled alike)."""
     by_provider: dict[str, int] = {}
+    by_role: dict[str, int] = {}
     for item in items:
         for provider, tokens in item.get("tokens_by_provider", {}).items():
             by_provider[provider] = by_provider.get(provider, 0) + int(tokens)
+        for role, tokens in item.get("tokens_by_role", {}).items():
+            by_role[role] = by_role.get(role, 0) + int(tokens)
     return {
         "tasks": len(items),
         "closed": sum(1 for i in items if i.get("state") == State.CLOSED),
         "tokens": sum(int(i.get("tokens", 0)) for i in items),
         "median_tokens": _median([float(i.get("tokens", 0)) for i in items]),
         "tokens_by_provider": by_provider,
+        "tokens_by_role": by_role,
         "qa_fails": sum(int(i.get("qa_fails", 0)) for i in items),
         "check_fails": sum(int(i.get("check_fails", 0)) for i in items),
         "rework_after_pass": sum(int(i.get("rework_after_pass", 0)) for i in items),
@@ -142,10 +151,15 @@ def text(items: list[dict[str, Any]]) -> str:
         )
     s = summary(items)
     providers = ", ".join(f"{p} {_k(t)}" for p, t in sorted(s["tokens_by_provider"].items()))
+    roles = ", ".join(f"{r} {_k(t)}" for r, t in sorted(s["tokens_by_role"].items()))
     lines += [
         "",
         f"{s['tasks']} tasks ({s['closed']} closed): {_k(s['tokens'])} tokens "
         f"(median {_k(s['median_tokens'])} a task; {providers or 'no agent runs'}).",
+    ]
+    if roles:
+        lines.append(f"By agent role: {roles}.")
+    lines += [
         f"QA failed {s['qa_fails']} times, checks failed {s['check_fails']} times, "
         f"the work was sent back after it was ready {s['rework_after_pass']} times. "
         f"Median time {s['median_minutes']} minutes.",

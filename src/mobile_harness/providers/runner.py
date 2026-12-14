@@ -198,6 +198,7 @@ def _record(
             duration_s=round(result.duration_s, 2),
             usage=result.usage,
             session_id=result.session_id,
+            profile=call.profile,
         )
     )
     log.event(
@@ -205,6 +206,7 @@ def _record(
         task=task_id,
         role=role,
         provider=result.provider,
+        profile=call.profile or None,
         model=call.model,
         status=status,
         duration_s=round(result.duration_s, 2),
