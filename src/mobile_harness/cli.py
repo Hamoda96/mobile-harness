@@ -838,6 +838,246 @@ def cmd_account(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_profiles(args: argparse.Namespace) -> int:
+    """Agent CLI accounts & profiles: saved globally, picked per project."""
+    from .providers import profiles as provider_profiles
+    from .rules import generator
+
+    global_cfg = config.load_global()
+    root = find_project_root()
+    paths = ProjectPaths(root) if root else None
+    project_cfg = config.load_project(paths) if paths and paths.config.exists() else {}
+    effective_cfg = config.effective(global_cfg, project_cfg)
+    allowed = effective_cfg.get("privacy", {}).get("allowed_providers", list(PROVIDERS))
+    action = args.profiles_action
+
+    if action == "list":
+        all_saved = provider_profiles.load_all(global_cfg)
+        for provider in PROVIDERS:
+            if provider not in allowed and not all_saved.get(provider):
+                continue
+            global_def = provider_profiles.selected_id(global_cfg, provider)
+            project_sel = (
+                str((project_cfg.get("providers") or {}).get(provider, "") or "")
+                if root is not None
+                else ""
+            )
+            eff_sel = provider_profiles.selected_id(effective_cfg, provider)
+            print(f"{provider}:")
+            profs = all_saved.get(provider, {})
+            if not profs:
+                status = provider_profiles.auth_status(provider)
+                print(f"  (no profiles saved; CLI default: {status.summary()})")
+                continue
+            for pid, prof in profs.items():
+                tags = []
+                if pid == global_def:
+                    tags.append("global default")
+                if root is not None and pid == project_sel:
+                    tags.append("this project")
+                elif root is not None and pid == eff_sel and not project_sel:
+                    tags.append("active via default")
+                tag_str = f" [{', '.join(tags)}]" if tags else ""
+                print(f"  - {prof.label()}{tag_str}")
+        print(
+            "\nAdd a global profile: mobile-harness profiles add <claude|codex|agy> <id> "
+            "[--dir <path>] [--email <email>]"
+        )
+        print("Pick for this project: mobile-harness profiles use <provider> <id|default|none>")
+        return EXIT_OK
+
+    if action == "check":
+        failed = False
+        for provider in allowed:
+            for ok, detail, fix in provider_profiles.global_lines(global_cfg, provider):
+                mark = {True: "✓", False: "✗", None: "⚠"}[ok]
+                print(f"{mark} {detail}" + (f"\n    fix: {fix}" if fix and ok is not True else ""))
+                if ok is False:
+                    failed = True
+        if root is not None:
+            for ok, detail, fix in provider_profiles.project_lines(effective_cfg):
+                mark = {True: "✓", False: "✗", None: "⚠"}[ok]
+                print(
+                    f"{mark} [project] {detail}"
+                    + (f"\n    fix: {fix}" if fix and ok is not True else "")
+                )
+                if ok is False:
+                    failed = True
+        return EXIT_FAIL if failed else EXIT_OK
+
+    provider = args.provider
+    pid = args.id
+    if provider not in PROVIDERS or not pid:
+        print(f"Usage: mobile-harness profiles {action} <claude|codex|agy> <id>")
+        return EXIT_FAIL
+
+    if action == "add":
+        dir_val = (args.dir or "").strip()
+        email_val = (args.email or "").strip()
+        status = provider_profiles.auth_status(provider, dir_val)
+        if not email_val and status.email:
+            email_val = status.email
+        prof = provider_profiles.Profile(provider, pid, dir_val, email_val)
+        updated = deep_merge(global_cfg, {})
+        updated.setdefault("provider_profiles", {}).setdefault(provider, {})[pid] = prof.to_cfg()
+        if args.default:
+            updated.setdefault("providers", {})[provider] = pid
+        problems = [
+            msg
+            for msg in provider_profiles.problems(updated)
+            if msg.startswith((f"provider_profiles.{provider}.{pid}", f"providers.{provider}"))
+        ]
+        if problems:
+            print("Not saved:\n- " + "\n- ".join(problems))
+            return EXIT_FAIL
+        config.save_global(updated)
+        existed = pid in provider_profiles.for_provider(global_cfg, provider)
+        print(f"{'Updated' if existed else 'Added'} {provider} profile {prof.label()}")
+        if prof.supports_dir and prof.dir_path is not None and generator.hook_installed(provider):
+            hook_path = generator.install_hook(provider, config_dir=prof.dir_path)
+            print(f"  guard installed in {hook_path}")
+        if status.logged_in is False:
+            print(f"Not signed in yet. Run: {provider_profiles.login_hint(provider, prof.dir)}")
+        elif (
+            status.logged_in is True
+            and prof.email
+            and status.email
+            and prof.email.lower() != status.email.lower()
+        ):
+            print(
+                f"Note: {provider} is currently signed in as {status.email}, while this profile "
+                f"expects {prof.email}. Run: "
+                f"{provider_profiles.login_hint(provider, prof.dir, switch=True)}"
+            )
+        print(f"Use it in a project: mobile-harness profiles use {provider} {pid}")
+        return EXIT_OK
+
+    if action == "remove":
+        saved = provider_profiles.for_provider(global_cfg, provider)
+        if pid not in saved:
+            print(f"No {provider} profile named {pid}. See: mobile-harness profiles list")
+            return EXIT_FAIL
+        updated = deep_merge(global_cfg, {})
+        updated.setdefault("provider_profiles", {}).setdefault(provider, {}).pop(pid, None)
+        if updated.get("providers", {}).get(provider) == pid:
+            updated["providers"][provider] = ""
+        config.save_global(updated)
+        print(f"Removed {provider} profile {pid}.")
+        return EXIT_OK
+
+    # use
+    scope = args.scope or ("project" if root is not None else "global")
+    saved = provider_profiles.for_provider(global_cfg, provider)
+    if pid not in ("default", "none") and pid not in saved:
+        print(f"No {provider} profile named {pid}. See: mobile-harness profiles list")
+        return EXIT_FAIL
+    if scope == "global":
+        updated = deep_merge(global_cfg, {})
+        updated.setdefault("providers", {})[provider] = "" if pid in ("default", "none") else pid
+        config.save_global(updated)
+        label = "CLI default" if pid in ("default", "none") else saved[pid].label()
+        print(f"✓ Global default {provider} profile: {label}")
+        return EXIT_OK
+
+    if root is None or paths is None:
+        print("Run this inside your app's git repository (or pass --scope global).")
+        return EXIT_FAIL
+    if _task_open(paths):
+        return EXIT_FAIL
+    raw = toml_io.load(paths.config) if paths.config.exists() else {}
+    section = dict(raw.get("providers", {})) if isinstance(raw.get("providers"), dict) else {}
+    if pid == "default":
+        section.pop(provider, None)
+        if section:
+            raw["providers"] = section
+        else:
+            raw.pop("providers", None)
+        config.save_project(raw, paths)
+        global_def = provider_profiles.selected_id(global_cfg, provider)
+        label = saved[global_def].label() if global_def in saved else "CLI default"
+        print(f"✓ This project inherits the global {provider} profile ({label}).")
+        return EXIT_OK
+    if pid == "none":
+        section[provider] = ""
+        raw["providers"] = section
+        config.save_project(raw, paths)
+        print(f"✓ This project uses the {provider} CLI default (no profile).")
+        return EXIT_OK
+    section[provider] = pid
+    raw["providers"] = section
+    config.save_project(raw, paths)
+    prof = saved[pid]
+    print(f"✓ This project uses {provider} profile {prof.label()}.")
+    status = provider_profiles.auth_status(provider, prof.dir)
+    if status.logged_in is False:
+        print(f"Note: not signed in yet. Run: {provider_profiles.login_hint(provider, prof.dir)}")
+    elif (
+        status.logged_in is True
+        and prof.email
+        and status.email
+        and prof.email.lower() != status.email.lower()
+    ):
+        print(
+            f"Note: {provider} is signed in as {status.email}, while this project expects "
+            f"{prof.email}. Run: {provider_profiles.login_hint(provider, prof.dir, switch=True)}"
+        )
+    return EXIT_OK
+
+
+def cmd_providers(args: argparse.Namespace) -> int:
+    """Show provider auth/cooldown status, or clear stale cooldowns."""
+    from . import doctor
+    from .providers import REGISTRY
+    from .providers import profiles as provider_profiles
+    from .providers.fallback import Health
+
+    health = Health()
+    if args.providers_action == "reset":
+        target = args.provider or None
+        profile = (args.profile or "").strip()
+        if target and target not in PROVIDERS:
+            print(f"Unknown provider: {target}. Use one of: {', '.join(PROVIDERS)}")
+            return EXIT_FAIL
+        cleared = health.clear(target, profile=profile)
+        who = f"{target} ({profile})" if target and profile else (target or "all providers")
+        print(
+            f"Cleared {cleared} cooldown(s) for {who}."
+            if cleared
+            else f"No active cooldown for {who}."
+        )
+        return EXIT_OK
+
+    global_cfg = config.load_global()
+    root = find_project_root()
+    paths = ProjectPaths(root) if root else None
+    project_cfg = config.load_project(paths) if paths and paths.config.exists() else {}
+    cfg = config.effective(global_cfg, project_cfg)
+    allowed = cfg.get("privacy", {}).get("allowed_providers", list(PROVIDERS))
+    targets = [args.provider] if args.provider else allowed
+    for name in targets:
+        if name not in REGISTRY:
+            print(f"Unknown provider: {name}. Use one of: {', '.join(PROVIDERS)}")
+            return EXIT_FAIL
+        provider = REGISTRY[name]
+        version = provider.version()
+        if version is None:
+            print(f"⚠ {name}: not installed")
+            continue
+        prof = provider_profiles.selected(cfg, name)
+        prof_note = f" [profile: {prof.label()}]" if prof else ""
+        print(f"✓ {name}: {version}{prof_note}")
+        status = provider_profiles.auth_status(
+            name, prof.dir if prof else "", exe=provider.executable()
+        )
+        mark = {True: "✓", False: "✗", None: "⚠"}[status.logged_in]
+        print(f"  {mark} auth: {status.summary()}")
+        if status.logged_in is False:
+            print(f"      fix: {provider_profiles.login_hint(name, prof.dir if prof else '')}")
+        for line in doctor.cooldown_lines(health, name):
+            print("  " + line.render().replace("\n", "\n  "))
+    return EXIT_OK
+
+
 def cmd_git_credential(args: argparse.Namespace) -> int:
     """git's credential helper for a project's account: gh gives the token, nothing is kept.
 
@@ -1514,19 +1754,24 @@ def cmd_guard(args: argparse.Namespace) -> int:
 
 
 def cmd_rules(args: argparse.Namespace) -> int:
+    from .providers import profiles as provider_profiles
     from .rules import generator
 
     root = find_project_root()
+    global_cfg = config.load_global()
     if args.rules_action == "add":
         return _print(flow.add_rule(flow.Harness.open(), _text_arg(args.text)))
     if args.rules_action == "sync":
         if root is not None and ProjectPaths(root).config.exists():
-            cfg = config.effective(config.load_global(), config.load_project(ProjectPaths(root)))
+            cfg = config.effective(global_cfg, config.load_project(ProjectPaths(root)))
             for change in generator.sync_project(root, cfg):
                 print(change)
         if args.hooks:
-            for name in config.load_global().get("privacy", {}).get("allowed_providers", []):
+            for name in global_cfg.get("privacy", {}).get("allowed_providers", []):
                 print(f"guard installed for {name}: {generator.install_hook(name)}")
+                for pid, prof_dir in provider_profiles.profile_dirs(global_cfg, name):
+                    path = generator.install_hook(name, config_dir=prof_dir)
+                    print(f"guard installed for {name} ({pid}): {path}")
         return EXIT_OK
     if root is not None:
         for name in generator.remove_project(root):
@@ -1535,6 +1780,9 @@ def cmd_rules(args: argparse.Namespace) -> int:
         for name in ("claude", "codex", "agy"):
             if generator.uninstall_hook(name):
                 print(f"guard removed from {name}")
+            for pid, prof_dir in provider_profiles.profile_dirs(global_cfg, name):
+                if generator.uninstall_hook(name, config_dir=prof_dir):
+                    print(f"guard removed from {name} ({pid})")
     return EXIT_OK
 
 
@@ -1691,9 +1939,15 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
             shutil.rmtree(ProjectPaths(root).dir, ignore_errors=True)
             print("deleted .mobile-harness/")
     if args.hooks:
+        from .providers import profiles as provider_profiles
+
+        global_cfg = config.load_global()
         for name in ("claude", "codex", "agy"):
             if generator.uninstall_hook(name):
                 print(f"guard removed from {name}")
+            for pid, prof_dir in provider_profiles.profile_dirs(global_cfg, name):
+                if generator.uninstall_hook(name, config_dir=prof_dir):
+                    print(f"guard removed from {name} ({pid})")
     print("Done. To remove the program itself: pipx uninstall mobile-harness")
     return EXIT_OK
 
@@ -1782,6 +2036,42 @@ def build_parser() -> argparse.ArgumentParser:
     account.add_argument("--host", default="github.com", help="add: the GitHub host")
     account.add_argument("--yes", action="store_true", help="use: do not ask before changing")
     account.set_defaults(func=cmd_account)
+    profiles_cmd = sub.add_parser(
+        "profiles",
+        help="agent CLI accounts and profiles (saved globally, picked per project)",
+    )
+    profiles_cmd.add_argument(
+        "profiles_action",
+        nargs="?",
+        choices=["list", "add", "remove", "use", "check"],
+        default="list",
+    )
+    profiles_cmd.add_argument("provider", nargs="?", choices=list(PROVIDERS))
+    profiles_cmd.add_argument(
+        "id", nargs="?", help="profile name (e.g. personal, work); use: default or none"
+    )
+    profiles_cmd.add_argument(
+        "--dir", help="add: CLAUDE_CONFIG_DIR or CODEX_HOME folder (empty for CLI default)"
+    )
+    profiles_cmd.add_argument("--email", help="add: expected/confirmed account email")
+    profiles_cmd.add_argument(
+        "--default", action="store_true", help="add: make this the global default for the CLI"
+    )
+    profiles_cmd.add_argument(
+        "--scope",
+        choices=["project", "global"],
+        help="use: apply to this project (default) or globally",
+    )
+    profiles_cmd.set_defaults(func=cmd_profiles)
+    providers_cmd = sub.add_parser(
+        "providers", help="check agent CLI auth/cooldown status or clear a cooldown"
+    )
+    providers_cmd.add_argument(
+        "providers_action", nargs="?", choices=["status", "reset"], default="status"
+    )
+    providers_cmd.add_argument("provider", nargs="?", choices=list(PROVIDERS))
+    providers_cmd.add_argument("--profile", help="reset: only clear this profile's cooldown")
+    providers_cmd.set_defaults(func=cmd_providers)
     credential = sub.add_parser("git-credential", help=argparse.SUPPRESS)
     credential.add_argument("--host", required=True)
     credential.add_argument("--login", required=True)
