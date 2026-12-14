@@ -565,6 +565,56 @@ class Policy:
                 "command",
                 raw,
             )
+        if sub == "connect" and (len(words) >= 3 or "--global" in args):
+            return _ask(
+                "Changing connections or accounts needs your approval.",
+                "command",
+                raw,
+            )
+        known_subs = {
+            "",
+            "setup",
+            "doctor",
+            "detect",
+            "scan",
+            "architecture",
+            "arch",
+            "models",
+            "skills",
+            "mcp",
+            "account",
+            "profiles",
+            "providers",
+            "claude",
+            "codex",
+            "agy",
+            "connect",
+            "connections",
+            "tickets",
+            "test-accounts",
+            "test-account",
+            "flows",
+            "metrics",
+            "eval",
+            "map",
+            "lsp",
+            "check",
+            "task",
+            "approve",
+            "guard",
+            "rules",
+            "config",
+            "debug",
+            "coexist",
+            "uninstall",
+            "git-credential",
+        }
+        if sub not in known_subs and (action or "--global" in args):
+            return _ask(
+                "Changing connections or accounts needs your approval.",
+                "command",
+                raw,
+            )
         if sub == "mcp" and action in ("add", "remove"):
             return _ask(
                 "Adding or removing the agents' MCP servers needs your approval.", "command", raw

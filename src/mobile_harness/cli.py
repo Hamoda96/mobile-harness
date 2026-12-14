@@ -990,6 +990,56 @@ def cmd_provider_shortcut(args: argparse.Namespace) -> int:
     return manage.manage_provider(provider, Prompter(), root)
 
 
+def cmd_connect(args: argparse.Namespace) -> int:
+    """Unified hub and switcher for `harness connect` and `harness <service>`."""
+    from .mcp import connect
+    from .providers import manage as provider_manage
+    from .setup.prompts import Prompter
+
+    root = find_project_root()
+    service = (args.service or "").strip()
+    target = (args.target or "").strip()
+
+    if not service:
+        if not sys.stdin.isatty():
+            print("\n".join(connect.overview_lines(root)))
+            return EXIT_OK
+        return connect.manage_connect(Prompter(), root)
+
+    resolved = connect.resolve_service(service, root=root)
+    if resolved is None:
+        print(f"No connection or service named '{service}'. See: harness connect")
+        return EXIT_FAIL
+
+    kind, name = resolved
+    if kind == "provider":
+        if target:
+            scope = "global" if args.global_scope else ("project" if root is not None else "global")
+            ok = provider_manage.apply_use(name, target, root=root, scope=scope)
+            return EXIT_OK if ok else EXIT_FAIL
+        if not sys.stdin.isatty():
+            print("\n".join(provider_manage.status_lines(name, root)))
+            return EXIT_OK
+        return provider_manage.manage_provider(name, Prompter(), root)
+
+    if kind == "github":
+        if target:
+            ok = connect.apply_github_switch(target, root=root)
+            return EXIT_OK if ok else EXIT_FAIL
+        if not sys.stdin.isatty():
+            print("\n".join(connect.github_status_lines(root)))
+            return EXIT_OK
+        return connect.manage_github(Prompter(), root)
+
+    if target:
+        ok = connect.apply_service_switch(name, target, root=root)
+        return EXIT_OK if ok else EXIT_FAIL
+    if not sys.stdin.isatty():
+        print("\n".join(connect.service_status_lines(name, root)))
+        return EXIT_OK
+    return connect.manage_service(name, Prompter(), root)
+
+
 def cmd_providers(args: argparse.Namespace) -> int:
     """Show provider auth/cooldown status, or clear stale cooldowns."""
     from . import doctor
@@ -2055,6 +2105,27 @@ def build_parser() -> argparse.ArgumentParser:
             help="switch the global default instead of this project",
         )
         shortcut.set_defaults(func=cmd_provider_shortcut, provider_name=cli_name)
+    connect_cmd = sub.add_parser(
+        "connect",
+        help="show and manage all connected accounts and MCP services (also: harness <service>)",
+    )
+    connect_cmd.add_argument(
+        "service",
+        nargs="?",
+        help="service or connection name (e.g. linear, github, sentry, notion, claude)",
+    )
+    connect_cmd.add_argument(
+        "target",
+        nargs="?",
+        help="optional account/variant to switch to immediately (or 'on' / 'off' / 'none')",
+    )
+    connect_cmd.add_argument(
+        "--global",
+        dest="global_scope",
+        action="store_true",
+        help="for AI providers: switch global default instead of this project",
+    )
+    connect_cmd.set_defaults(func=cmd_connect)
     credential = sub.add_parser("git-credential", help=argparse.SUPPRESS)
     credential.add_argument("--host", required=True)
     credential.add_argument("--login", required=True)
@@ -2287,9 +2358,22 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _subcommands(parser: argparse.ArgumentParser) -> set[str]:
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return set(action.choices)
+    return set()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv and not raw_argv[0].startswith("-") and raw_argv[0] not in _subcommands(parser):
+        from .mcp import connect
+
+        if connect.matches_service(raw_argv[0], root=find_project_root()):
+            raw_argv = ["connect", *raw_argv]
+    args = parser.parse_args(raw_argv)
     if args.command is None:
         parser.print_help()
         return EXIT_OK
