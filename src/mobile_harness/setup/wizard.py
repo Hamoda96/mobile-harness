@@ -821,12 +821,7 @@ def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
             )
         else:
             cfg["project"]["variant"] = p.text("Which build type should checks use?", "debug")
-        locales = sorted(
-            {
-                path.parent.name.removeprefix("values-")
-                for path in root.glob("*/src/main/res/values-*/strings.xml")
-            }
-        )
+        locales = android_project.translation_locales(root)
         cfg["locales"]["supported"] = ["en", *[loc for loc in locales if loc != "en"]]
         if locales:
             p.say(f"Translations found: {', '.join(locales)}. New strings must exist in each.")

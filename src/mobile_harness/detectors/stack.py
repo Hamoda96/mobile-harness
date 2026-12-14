@@ -57,7 +57,7 @@ GROUPS: dict[str, dict[str, str]] = {
     },
 }
 BUILD_FILES = re.compile(
-    r"(build\.gradle(\.kts)?|libs\.versions\.toml|pubspec\.yaml|package\.json|Podfile|"
+    r"(build\.gradle(\.kts)?|\.versions\.toml|pubspec\.yaml|package\.json|Podfile|"
     r"Package\.swift)$"
 )
 
