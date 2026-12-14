@@ -256,10 +256,20 @@ class Harness:
             return "(not scanned yet; read the code)"
         return self.paths.understanding.read_text(encoding="utf-8")[:limit]
 
-    def budget_left(self, task: Task) -> int:
-        budget = int(self.cfg.get("budget", {}).get(str(task.size), 400_000))
+    def budget_left(self, task: Task) -> int | None:
+        """Remaining token budget, or None when token budget enforcement is off."""
+        budget_cfg = self.cfg.get("budget", {})
+        if not isinstance(budget_cfg, dict) or not budget_cfg.get("enabled", False):
+            return None
+        budget = int(budget_cfg.get(str(task.size), 0) or 0)
+        if budget <= 0:
+            return None
         extra = sum(int(d.get("tokens", 0)) for d in task.decisions if d["what"] == "budget")
         return budget + extra - self.ledger.total(task.id).billable_tokens
+
+    def budget_exceeded(self, task: Task) -> bool:
+        left = self.budget_left(task)
+        return left is not None and left <= 0
 
     def work_dir(self, task: Task, role: str) -> Path:
         """The private folder for a role's next run (its files, a tester's evidence)."""
@@ -290,6 +300,10 @@ class Harness:
         def make_call(provider: str) -> AgentCall:
             model = chosen.get("model") if chosen.get("provider") == provider else None
             profile = provider_profiles.selected(self.cfg, provider)
+            profile_id = profile.id if profile is not None else ""
+            same_agent = (
+                previous.get("provider") == provider and previous.get("profile", "") == profile_id
+            )
             return AgentCall(
                 role=role,
                 prompt=prompt,
@@ -298,7 +312,7 @@ class Harness:
                 write=write,
                 model=model or model_for(self.cfg, provider, role, str(task.size)),
                 schema=ROLE_SCHEMAS[role],
-                resume=previous.get("session") if previous.get("provider") == provider else None,
+                resume=previous.get("session") if same_agent else None,
                 timeout_s=timeout_s or limit,
                 env={
                     **quiet.ENV,
@@ -309,7 +323,7 @@ class Harness:
                 allowed_tools=tuple(mcp.claude_agent_tools(self.root, write, device=tester))
                 if provider == "claude"
                 else (),
-                profile=profile.id if profile is not None else "",
+                profile=profile_id,
                 expected_email=profile.email if profile is not None else "",
             )
 
@@ -328,10 +342,14 @@ class Harness:
             only_why=only_why or "cannot do this step",
         )
         if outcome.result is not None and outcome.result.ok:
-            task.agents[role] = {
+            agent_info: dict[str, Any] = {
                 "provider": outcome.result.provider,
                 "session": outcome.result.session_id,
             }
+            active_profile = provider_profiles.selected_id(self.cfg, outcome.result.provider)
+            if active_profile:
+                agent_info["profile"] = active_profile
+            task.agents[role] = agent_info
         return outcome
 
 
@@ -446,7 +464,7 @@ def plan_step(h: Harness) -> StepResult:
     task = h.store.require_active()
     if task.state not in (State.CREATED, State.CHANGE_REQUESTED, State.BLOCKED, State.PLANNING):
         return StepResult(False, f"Task {task.id} is {task.state}; nothing to plan now.")
-    if h.budget_left(task) <= 0:
+    if h.budget_exceeded(task):
         return h.block(task, BUDGET_MESSAGE)
     if task.state != State.PLANNING:
         h.move(task, State.PLANNING)
@@ -562,7 +580,7 @@ def _plan_text(h: Harness, task: Task) -> str:
 
 def implement_step(h: Harness, fix: list[str] | None = None) -> StepResult:
     task = h.store.require_active()
-    if h.budget_left(task) <= 0:
+    if h.budget_exceeded(task):
         return h.block(task, BUDGET_MESSAGE)
     if task.state != State.IMPLEMENTING:
         h.move(task, State.IMPLEMENTING, note="fixing" if fix else "")
@@ -845,7 +863,7 @@ def qa_step(h: Harness) -> StepResult:
         h.move(task, State.QA)
     if task.state != State.QA:
         return StepResult(False, f"Task {task.id} is {task.state}; nothing to review now.")
-    if h.budget_left(task) <= 0:
+    if h.budget_exceeded(task):
         return h.block(task, BUDGET_MESSAGE)
     tree = snapshot.write_tree(h.root)
     plan_data = h.load_json(task, "plan.json") or {}
@@ -1225,7 +1243,7 @@ def _device_test(
     finish: Any,
 ) -> StepResult:
     not_run = "The device test did not run: "
-    if h.budget_left(task) <= 0:
+    if h.budget_exceeded(task):
         return finish("NOT_RUN", not_run + BUDGET_MESSAGE)
     clis = [cli for cli in mcp.device_test_clis(h.root) if cli in h.registry]
     if not clis:
@@ -1697,6 +1715,7 @@ def status(h: Harness, wait_s: float = 0) -> StepResult:
         f"Task {task.id}: {task.state}{' (the team is working)' if working else ''}.",
         f"Spent so far: {report.tokens(h.ledger.total(task.id))}.",
     ]
+    lines += report.spend_breakdown(h.ledger.runs(task.id))
     if task.blocked_reason:
         lines.append(f"Why it stopped: {task.blocked_reason}")
     hint = next_hint(task, working=working)
@@ -2042,7 +2061,13 @@ def add_budget(h: Harness, tokens: int) -> StepResult:
     task = h.store.require_active()
     task.record_decision("budget", tokens=int(tokens))
     h.store.save(task)
-    return StepResult(True, f"Added {tokens:,} tokens. Left now: {h.budget_left(task):,}.")
+    left = h.budget_left(task)
+    if left is None:
+        return StepResult(
+            True,
+            f"Added {tokens:,} tokens (token budget limits are off; spend is tracked only).",
+        )
+    return StepResult(True, f"Added {tokens:,} tokens. Left now: {left:,}.")
 
 
 def push(h: Harness, *, on_my_responsibility: bool = False) -> StepResult:
