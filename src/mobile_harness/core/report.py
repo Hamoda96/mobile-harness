@@ -120,6 +120,72 @@ def tokens(usage: Usage) -> str:
     return text
 
 
+def duration(seconds: float) -> str:
+    total = max(0, int(round(seconds)))
+    if total < 60:
+        return f"{total}s"
+    minutes, rem = divmod(total, 60)
+    if minutes < 60:
+        return f"{minutes}m {rem}s" if rem else f"{minutes}m"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}h {minutes}m" if minutes else f"{hours}h"
+
+
+def spend_breakdown(runs: list[dict[str, Any]]) -> list[str]:
+    """Per-agent (role/provider/profile/model) and per-provider token & cost breakdown."""
+    if not runs:
+        return []
+    by_agent: dict[tuple[str, str, str], dict[str, Any]] = {}
+    by_provider: dict[tuple[str, str], dict[str, Any]] = {}
+    for run in runs:
+        role = str(run.get("role") or "?")
+        provider = str(run.get("provider") or "?")
+        profile = str(run.get("profile") or "")
+        model = str(run.get("model") or "")
+        raw_usage = run.get("usage")
+        usage = Usage(**raw_usage) if isinstance(raw_usage, dict) else Usage()
+        secs = float(run.get("duration_s") or 0.0)
+
+        a_key = (role, provider, profile)
+        a_slot = by_agent.setdefault(
+            a_key, {"usage": Usage(), "runs": 0, "duration_s": 0.0, "models": []}
+        )
+        a_slot["usage"] = a_slot["usage"] + usage
+        a_slot["runs"] += 1
+        a_slot["duration_s"] += secs
+        if model and model not in a_slot["models"]:
+            a_slot["models"].append(model)
+
+        p_key = (provider, profile)
+        p_slot = by_provider.setdefault(p_key, {"usage": Usage(), "runs": 0, "duration_s": 0.0})
+        p_slot["usage"] = p_slot["usage"] + usage
+        p_slot["runs"] += 1
+        p_slot["duration_s"] += secs
+
+    lines = ["Spent by agent:"]
+    for (role, provider, profile), info in by_agent.items():
+        who = f"{provider}/{profile}" if profile else provider
+        meta = [who]
+        if info["models"]:
+            meta.append(", ".join(info["models"]))
+        count = info["runs"]
+        meta.append(f"{count} run" if count == 1 else f"{count} runs")
+        if info["duration_s"] > 0:
+            meta.append(duration(info["duration_s"]))
+        lines.append(f"- {role} ({', '.join(meta)}): {tokens(info['usage'])}")
+
+    if len(by_provider) < len(by_agent):
+        lines.append("Spent by provider:")
+        for (provider, profile), info in by_provider.items():
+            who = f"{provider} ({profile})" if profile else provider
+            count = info["runs"]
+            parts = [f"{count} run" if count == 1 else f"{count} runs"]
+            if info["duration_s"] > 0:
+                parts.append(duration(info["duration_s"]))
+            lines.append(f"- {who}: {tokens(info['usage'])} ({', '.join(parts)})")
+    return lines
+
+
 def review_pack(
     task: Task,
     *,
@@ -194,6 +260,7 @@ def review_pack(
         lines += ["", "Waived by you:"] + [f"- {d['item']}: {d['reason']}" for d in waived]
     switched = [r for r in runs if r.get("status") not in ("ok",)]
     lines += ["", f"Cost: {tokens(usage)} in {len(runs)} agent runs."]
+    lines += spend_breakdown(runs)
     if switched:
         lines.append(
             "Provider problems: "

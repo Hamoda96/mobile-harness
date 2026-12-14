@@ -11,8 +11,10 @@ from datetime import UTC, datetime, timedelta
 from unittest import mock
 
 from mobile_harness import cli, config, doctor
+from mobile_harness.config.schema import DEFAULT_GLOBAL, deep_merge
 from mobile_harness.core import flow
 from mobile_harness.core.ledger import Ledger
+from mobile_harness.core.tasks import Size, TaskType
 from mobile_harness.debuglog import DebugLog
 from mobile_harness.guard.policy import Policy, Verdict
 from mobile_harness.paths import ProjectPaths
@@ -23,6 +25,7 @@ from mobile_harness.providers.errors import ErrorKind
 from mobile_harness.providers.fallback import Health, candidates
 from mobile_harness.providers.runner import run_role
 from mobile_harness.providers.schemas import QA
+from mobile_harness.setup.prompts import Prompter
 
 from .helpers import TempHomeTestCase, make_repo
 from .test_providers import QA_PASS, FakeProvider
@@ -331,6 +334,145 @@ class CooldownAndCliTests(TempHomeTestCase):
         self.assertEqual(
             policy.check_command("mobile-harness providers reset codex").verdict, Verdict.ALLOW
         )
+        self.assertEqual(policy.check_command("harness claude").verdict, Verdict.ALLOW)
+        self.assertEqual(policy.check_command("harness claude work").verdict, Verdict.ASK)
+        self.assertEqual(policy.check_command("harness claude --global").verdict, Verdict.ASK)
+        self.assertEqual(policy.check_command("harness setup global").verdict, Verdict.DENY)
+        sub_policy = Policy(root, role="implementer")
+        self.assertEqual(sub_policy.check_command("harness claude").verdict, Verdict.DENY)
+
+    def test_harness_provider_shortcut_and_interactive_manager(self) -> None:
+        from mobile_harness.providers import manage
+
+        root = make_repo(self.tmp / "shortcut_proj")
+        paths = ProjectPaths(root).ensure()
+        config.save_project({"project": {"platforms": ["android"]}}, paths)
+        work_dir = self.tmp / "claude-shipblu"
+
+        global_cfg = deep_merge(
+            DEFAULT_GLOBAL,
+            {
+                "provider_profiles": {
+                    "claude": {
+                        "personal": {"email": "me@gmail.com"},
+                    }
+                },
+                "providers": {"claude": "personal"},
+            },
+        )
+        config.save_global(global_cfg)
+
+        def run_cli(*argv: str) -> tuple[int, str]:
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = cli.main(list(argv))
+            return code, buf.getvalue()
+
+        def fake_auth(provider: str, profile_dir: str = "", **_kw: object) -> profiles.AuthStatus:
+            if profile_dir:
+                return profiles.AuthStatus(
+                    provider, True, email="me@shipblu.com", method="claude.ai, team"
+                )
+            return profiles.AuthStatus(
+                provider, True, email="me@gmail.com", method="claude.ai, pro"
+            )
+
+        fake_home = str(self.tmp / "fake_home2")
+        with (
+            mock.patch.dict(os.environ, {"HOME": fake_home, "USERPROFILE": fake_home}),
+            mock.patch("mobile_harness.cli.find_project_root", return_value=root),
+            mock.patch.object(profiles, "auth_status", side_effect=fake_auth),
+        ):
+            # Non-TTY `harness claude` prints saved emails and current project binding.
+            with mock.patch("sys.stdin.isatty", return_value=False):
+                code, out = run_cli("claude")
+            self.assertEqual(code, 0, out)
+            self.assertIn("me@gmail.com", out)
+            self.assertIn("inherited from global default", out)
+
+            # Interactive menu: add `shipblu`, assign to project, then Done.
+            answers = iter(
+                [
+                    "3",  # Add a new account (Switch, Set Default, Add, Login, Remove, Done)
+                    "shipblu",  # short name
+                    str(work_dir),  # config dir
+                    "y",  # use in this project now
+                    "6",  # Done
+                ]
+            )
+            spoken: list[str] = []
+            prompter = Prompter(ask=lambda _q: next(answers), say=spoken.append)
+            code = manage.manage_provider("claude", prompter, root)
+            self.assertEqual(code, 0)
+            transcript = "\n".join(spoken)
+            self.assertIn("me@shipblu.com", transcript)
+            self.assertIn("This project uses claude profile shipblu", transcript)
+
+            # Direct switch: `harness claude personal` switches the project cleanly.
+            code, out = run_cli("claude", "personal")
+            self.assertEqual(code, 0, out)
+            self.assertEqual(
+                config.load_project(paths).get("providers", {}).get("claude"), "personal"
+            )
+
+            # Direct global switch: `harness claude shipblu --global` updates global default.
+            code, out = run_cli("claude", "shipblu", "--global")
+            self.assertEqual(code, 0, out)
+            self.assertEqual(config.load_global().get("providers", {}).get("claude"), "shipblu")
+
+            # Switching while an idle task is open is allowed (with a note), and does not reuse
+            # the old profile's session ID on the next step.
+            h = flow.Harness.open(root)
+            start = flow.start_task(h, "Test switch", "Do something", TaskType.FEATURE, Size.S)
+            self.assertTrue(start.ok)
+            task = h.store.require_active()
+            task.agents["implementer"] = {
+                "provider": "claude",
+                "profile": "personal",
+                "session": "old-personal-session",
+            }
+            h.store.save(task)
+
+            code, out = run_cli("claude", "shipblu")
+            self.assertEqual(code, 0, out)
+            self.assertIn("is open; its next step will use", out)
+
+            seen: list[AgentCall] = []
+
+            class CaptureClaude(FakeProvider):
+                def run(self, call: AgentCall) -> AgentResult:
+                    seen.append(call)
+                    return super().run(call)
+
+            h2 = flow.Harness.open(
+                root,
+                registry={
+                    "claude": CaptureClaude(
+                        "claude",
+                        "anthropic",
+                        [
+                            AgentResult(
+                                ok=True,
+                                provider="claude",
+                                session_id="new-shipblu-session",
+                            )
+                        ],
+                    )
+                },
+            )
+            h2.cfg["roles"]["implementer"]["providers"] = ["claude"]
+            h2.run_agent(h2.store.require_active(), "implementer", "hello", write=True)
+            self.assertEqual(len(seen), 1)
+            self.assertEqual(seen[0].profile, "shipblu")
+            self.assertIsNone(seen[0].resume, "must not resume another profile's session")
+
+            # Per-agent spend breakdown records the profile name too.
+            runs = h2.ledger.runs(task.id)
+            self.assertEqual(runs[0].get("profile"), "shipblu")
+            from mobile_harness.core import report
+
+            breakdown = "\n".join(report.spend_breakdown(runs))
+            self.assertIn("claude/shipblu", breakdown)
 
 
 if __name__ == "__main__":

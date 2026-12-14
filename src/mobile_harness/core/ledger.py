@@ -46,6 +46,7 @@ class Run:
     duration_s: float
     usage: Usage = field(default_factory=Usage)
     session_id: str | None = None
+    profile: str = ""
     at: str = field(default_factory=now_iso)
 
 

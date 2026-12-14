@@ -966,62 +966,28 @@ def cmd_profiles(args: argparse.Namespace) -> int:
         return EXIT_OK
 
     # use
-    scope = args.scope or ("project" if root is not None else "global")
-    saved = provider_profiles.for_provider(global_cfg, provider)
-    if pid not in ("default", "none") and pid not in saved:
-        print(f"No {provider} profile named {pid}. See: mobile-harness profiles list")
-        return EXIT_FAIL
-    if scope == "global":
-        updated = deep_merge(global_cfg, {})
-        updated.setdefault("providers", {})[provider] = "" if pid in ("default", "none") else pid
-        config.save_global(updated)
-        label = "CLI default" if pid in ("default", "none") else saved[pid].label()
-        print(f"✓ Global default {provider} profile: {label}")
-        return EXIT_OK
+    from .providers import manage
 
-    if root is None or paths is None:
-        print("Run this inside your app's git repository (or pass --scope global).")
-        return EXIT_FAIL
-    if _task_open(paths):
-        return EXIT_FAIL
-    raw = toml_io.load(paths.config) if paths.config.exists() else {}
-    section = dict(raw.get("providers", {})) if isinstance(raw.get("providers"), dict) else {}
-    if pid == "default":
-        section.pop(provider, None)
-        if section:
-            raw["providers"] = section
-        else:
-            raw.pop("providers", None)
-        config.save_project(raw, paths)
-        global_def = provider_profiles.selected_id(global_cfg, provider)
-        label = saved[global_def].label() if global_def in saved else "CLI default"
-        print(f"✓ This project inherits the global {provider} profile ({label}).")
+    scope = args.scope or ("project" if root is not None else "global")
+    ok = manage.apply_use(provider, pid, root=root, scope=scope)
+    return EXIT_OK if ok else EXIT_FAIL
+
+
+def cmd_provider_shortcut(args: argparse.Namespace) -> int:
+    """Quick interactive account viewer/switcher: `harness claude|codex|agy [profile]`."""
+    from .providers import manage
+    from .setup.prompts import Prompter
+
+    provider = args.provider_name
+    root = find_project_root()
+    if args.profile:
+        scope = "global" if args.global_scope else ("project" if root is not None else "global")
+        ok = manage.apply_use(provider, args.profile, root=root, scope=scope)
+        return EXIT_OK if ok else EXIT_FAIL
+    if not sys.stdin.isatty():
+        print("\n".join(manage.status_lines(provider, root)))
         return EXIT_OK
-    if pid == "none":
-        section[provider] = ""
-        raw["providers"] = section
-        config.save_project(raw, paths)
-        print(f"✓ This project uses the {provider} CLI default (no profile).")
-        return EXIT_OK
-    section[provider] = pid
-    raw["providers"] = section
-    config.save_project(raw, paths)
-    prof = saved[pid]
-    print(f"✓ This project uses {provider} profile {prof.label()}.")
-    status = provider_profiles.auth_status(provider, prof.dir)
-    if status.logged_in is False:
-        print(f"Note: not signed in yet. Run: {provider_profiles.login_hint(provider, prof.dir)}")
-    elif (
-        status.logged_in is True
-        and prof.email
-        and status.email
-        and prof.email.lower() != status.email.lower()
-    ):
-        print(
-            f"Note: {provider} is signed in as {status.email}, while this project expects "
-            f"{prof.email}. Run: {provider_profiles.login_hint(provider, prof.dir, switch=True)}"
-        )
-    return EXIT_OK
+    return manage.manage_provider(provider, Prompter(), root)
 
 
 def cmd_providers(args: argparse.Namespace) -> int:
@@ -2072,6 +2038,23 @@ def build_parser() -> argparse.ArgumentParser:
     providers_cmd.add_argument("provider", nargs="?", choices=list(PROVIDERS))
     providers_cmd.add_argument("--profile", help="reset: only clear this profile's cooldown")
     providers_cmd.set_defaults(func=cmd_providers)
+    for cli_name in PROVIDERS:
+        shortcut = sub.add_parser(
+            cli_name,
+            help=f"view, add, or switch {cli_name} accounts (interactive menu or direct switch)",
+        )
+        shortcut.add_argument(
+            "profile",
+            nargs="?",
+            help="optional profile name to switch immediately (or 'default' / 'none')",
+        )
+        shortcut.add_argument(
+            "--global",
+            dest="global_scope",
+            action="store_true",
+            help="switch the global default instead of this project",
+        )
+        shortcut.set_defaults(func=cmd_provider_shortcut, provider_name=cli_name)
     credential = sub.add_parser("git-credential", help=argparse.SUPPRESS)
     credential.add_argument("--host", required=True)
     credential.add_argument("--login", required=True)

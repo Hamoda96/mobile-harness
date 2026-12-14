@@ -401,7 +401,7 @@ class MediumTaskTests(FlowTestCase):
     def test_budget_stop_add_budget_and_retry(self) -> None:
         h = self.harness()
         cfg = config.load_project(h.paths)
-        cfg["budget"] = {"M": 1}
+        cfg["budget"] = {"enabled": True, "M": 1}
         config.save_project(cfg, h.paths)
         self.plan_and_approve()
         result = flow.run_pipeline(self.harness())
@@ -414,6 +414,29 @@ class MediumTaskTests(FlowTestCase):
         self.team.qa.append(QA_PASS)
         result = flow.run_pipeline(self.harness())
         self.assertTrue(result.ok, result.message)
+
+    def test_budget_disabled_by_default_and_per_agent_spend_breakdown(self) -> None:
+        h = self.harness()
+        cfg = config.load_project(h.paths)
+        # Even with a tiny M token number saved in config, enforcement is off by default.
+        cfg["budget"] = {"M": 1}
+        config.save_project(cfg, h.paths)
+        self.plan_and_approve()
+        self.team.implementer.append(edit((THEME, "val dark = true\n")))
+        self.team.qa.append(QA_PASS)
+        result = flow.run_pipeline(self.harness())
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.state(), State.REVIEW_READY)
+
+        rep = flow.review_report(self.harness()).message
+        self.assertIn("Spent by agent:", rep)
+        self.assertIn("- planner (claude,", rep)
+        self.assertIn("- implementer (agy,", rep)
+        self.assertIn("- qa (codex,", rep)
+
+        st = flow.status(self.harness()).message
+        self.assertIn("Spent by agent:", st)
+        self.assertIn("- planner (claude,", st)
 
     def test_change_request_after_review_goes_back_to_the_team(self) -> None:
         self.plan_and_approve()
