@@ -43,6 +43,7 @@ from ..platforms.ios import stack as ios_stack
 from ..platforms.react_native import project as rn_project
 from ..providers import REGISTRY
 from ..providers import models as provider_models
+from ..providers import profiles as provider_profiles
 from ..rules import generator
 from ..scan import scan
 from ..skills import install as skills_install
@@ -64,6 +65,7 @@ OTHER_LOGIN = "Another GitHub user"
 NO_TICKETS = "No tickets for this project"
 PASTE = "None: I paste tickets to the Lead"
 NO_KEY = "No key (HTTPS, or your default SSH key)"
+CLI_PROFILE_DEFAULT = "CLI default (no profile)"
 
 
 def _pick_models(p: Prompter, cfg: dict[str, Any], provider: str, offered: list[str]) -> None:
@@ -154,6 +156,133 @@ def _accounts(p: Prompter, cfg: dict[str, Any]) -> None:
         question, default = "Add another GitHub account?", bool(waiting)
 
 
+def _provider_profiles(p: Prompter, cfg: dict[str, Any], allowed: list[str]) -> None:
+    """Agent CLI accounts & profiles (saved globally; each project picks which to use)."""
+    discovered = provider_profiles.discover(allowed)
+    saved = provider_profiles.load_all(cfg)
+    if not discovered and not any(saved.get(name) for name in allowed):
+        return
+    p.say("Agent CLI accounts & profiles (saved globally; each project picks which to use):")
+    for provider in allowed:
+        if saved.get(provider):
+            p.say(
+                f"  saved {provider}: "
+                + "; ".join(prof.label() for prof in saved[provider].values())
+            )
+    unmatched: list[provider_profiles.Discovered] = []
+    for item in discovered:
+        where = item.dir or provider_profiles.DEFAULT_DIR.get(item.provider, "")
+        where_note = f" ({where})" if where else ""
+        p.say(f"  - {item.provider}{where_note}: {item.status.summary()}")
+        if item.status.logged_in is False:
+            p.say(f"      sign in: {provider_profiles.login_hint(item.provider, item.dir)}")
+        already = any(
+            (
+                prof.dir == item.dir
+                and (
+                    not item.status.email
+                    or not prof.email
+                    or prof.email.lower() == item.status.email.lower()
+                )
+            )
+            if prof.supports_dir
+            else (bool(item.status.email) and prof.email.lower() == item.status.email.lower())
+            for prof in saved.get(item.provider, {}).values()
+        )
+        if item.status.logged_in is True and not already:
+            unmatched.append(item)
+
+    if unmatched and p.confirm(
+        "Confirm and save these signed-in account(s) as global profiles?", True
+    ):
+        for item in unmatched:
+            who = item.status.email or item.status.method or "signed in"
+            where = f", {item.dir}" if item.dir else ""
+            if not p.confirm(f"Use {item.provider} ({who}{where})?", True):
+                p.say(
+                    f"  To switch accounts, run: "
+                    f"{provider_profiles.login_hint(item.provider, item.dir, switch=True)}"
+                )
+                continue
+            default_id = item.suggested_id if item.suggested_id != "default" else "personal"
+            pid = p.text(
+                f"Short name for this {item.provider} profile (e.g. personal or work)", default_id
+            )
+            while not provider_profiles.ID.match(pid):
+                pid = p.text("Use lowercase letters, digits, - or _", default_id)
+            email = item.status.email
+            if not email:
+                typed = p.text(
+                    f"Email for this {item.provider} profile (optional, Enter to skip)", ""
+                ).strip()
+                email = typed if "@" in typed else ""
+            prof = provider_profiles.Profile(item.provider, pid, item.dir, email)
+            cfg.setdefault("provider_profiles", {}).setdefault(item.provider, {})[pid] = (
+                prof.to_cfg()
+            )
+            p.say(f"  Saved {item.provider} profile {prof.label()}")
+
+    while p.confirm("Add another agent CLI profile (e.g. work or personal)?", False):
+        provider = p.choose("Which agent CLI?", allowed, allowed[0])
+        pid = p.text(f"Short name for this {provider} profile (e.g. personal or work)", "work")
+        while not provider_profiles.ID.match(pid):
+            pid = p.text("Use lowercase letters, digits, - or _", "work")
+        dir_val = ""
+        if provider in provider_profiles.ENV_VAR:
+            parent = provider_profiles.PROFILE_PARENTS[provider]
+            dir_val = p.text(
+                f"Config folder for {provider_profiles.ENV_VAR[provider]} (empty for CLI default)",
+                f"~/{parent}/{pid}",
+            ).strip()
+        status = provider_profiles.auth_status(provider, dir_val)
+        email_prompt = (
+            "Expected Google email for this agy profile"
+            if provider == "agy"
+            else f"Email for this {provider} profile (optional)"
+        )
+        email = p.text(email_prompt, status.email).strip()
+        prof = provider_profiles.Profile(provider, pid, dir_val, email)
+        trial = deep_merge(cfg, {})
+        trial.setdefault("provider_profiles", {}).setdefault(provider, {})[pid] = prof.to_cfg()
+        problems = [
+            msg
+            for msg in provider_profiles.problems(trial)
+            if msg.startswith(f"provider_profiles.{provider}.{pid}")
+        ]
+        if problems:
+            p.say("Not added: " + "; ".join(problems))
+            continue
+        cfg.setdefault("provider_profiles", {}).setdefault(provider, {})[pid] = prof.to_cfg()
+        p.say(f"  Added {provider} profile {prof.label()}")
+        if status.logged_in is False:
+            p.say(f"  Sign in with: {provider_profiles.login_hint(provider, dir_val)}")
+        elif provider == "agy" and status.email and email and status.email.lower() != email.lower():
+            p.say(
+                f"  Note: agy is currently signed in as {status.email}. "
+                f"Switch before running with this profile: agy logout && agy login"
+            )
+
+    all_saved = provider_profiles.load_all(cfg)
+    selected_defaults = cfg.setdefault("providers", {})
+    for provider in allowed:
+        profs = all_saved.get(provider, {})
+        if not profs:
+            continue
+        current = str(selected_defaults.get(provider, "") or "")
+        if len(profs) == 1 and not current:
+            selected_defaults[provider] = next(iter(profs))
+            continue
+        if len(profs) > 1:
+            labels = {prof.label(): pid for pid, prof in profs.items()}
+            by_id = {pid: label for label, pid in labels.items()}
+            pick = p.choose(
+                f"Default {provider} profile (each project can override it)?",
+                [*labels, CLI_PROFILE_DEFAULT],
+                by_id.get(current, CLI_PROFILE_DEFAULT),
+            )
+            selected_defaults[provider] = "" if pick == CLI_PROFILE_DEFAULT else labels[pick]
+
+
 def _connections(p: Prompter, cfg: dict[str, Any]) -> None:
     """Bring in the MCP servers you already set up in one agent CLI, for all three."""
     found = [f for f in mcp_connections.discover(have=mcp_connections.load(cfg)) if not f.problem]
@@ -229,6 +358,7 @@ def setup_global(p: Prompter) -> dict[str, Any]:
         "May the harness push after you approve it in your terminal?", cfg["git"]["allow_push"]
     )
     _accounts(p, cfg)
+    _provider_profiles(p, cfg, allowed)
     _connections(p, cfg)
     cfg["debug"]["enabled"] = p.confirm(
         "Keep a local debug log (secrets removed, deleted after 14 days)?",
@@ -244,12 +374,19 @@ def setup_global(p: Prompter) -> dict[str, Any]:
 
     for name in allowed:
         target = generator.hook_files()[name]
+        extra_dirs = provider_profiles.profile_dirs(cfg, name)
+        extra_note = f" and {len(extra_dirs)} profile folder(s)" if extra_dirs else ""
         if p.confirm(
-            f"Install the safety guard in {name}? It edits {target} (a backup is kept).", True
+            f"Install the safety guard in {name}? "
+            f"It edits {target}{extra_note} (a backup is kept).",
+            True,
         ):
             try:
                 generator.install_hook(name)
                 p.say(f"  guard installed for {name}")
+                for pid, prof_dir in extra_dirs:
+                    prof_target = generator.install_hook(name, config_dir=prof_dir)
+                    p.say(f"  guard installed for {name} ({pid}): {prof_target}")
             except (OSError, ValueError) as exc:
                 p.say(f"  could not edit {target}: {exc}")
     if "codex" in allowed:
@@ -699,6 +836,59 @@ def _account(p: Prompter, root: Path, cfg: dict[str, Any], global_cfg: dict[str,
     cfg.setdefault("git", {})["account"] = account.id if account else ""
 
 
+def _project_profiles(p: Prompter, cfg: dict[str, Any], global_cfg: dict[str, Any]) -> None:
+    """Which global agent CLI profile each allowed provider uses in this project."""
+    allowed = cfg.get("privacy", {}).get("allowed_providers", list(PROVIDERS))
+    all_saved = provider_profiles.load_all(global_cfg)
+    for provider in allowed:
+        available = all_saved.get(provider, {})
+        if not available:
+            continue
+        global_default = provider_profiles.selected_id(global_cfg, provider)
+        inherit_label = (
+            f"Global default ({available[global_default].label()})"
+            if global_default and global_default in available
+            else CLI_PROFILE_DEFAULT
+        )
+        labels = {prof.label(): pid for pid, prof in available.items()}
+        by_id = {pid: label for label, pid in labels.items()}
+        current = str((cfg.get("providers") or {}).get(provider, "") or "")
+        default_choice = by_id.get(current, inherit_label)
+        pick = p.choose(
+            f"Which {provider} profile should this project use?",
+            [*labels, inherit_label],
+            default_choice,
+        )
+        section = cfg.setdefault("providers", {})
+        if pick == inherit_label:
+            section.pop(provider, None)
+            if not section:
+                cfg.pop("providers", None)
+            chosen_id = global_default
+        else:
+            chosen_id = labels[pick]
+            section[provider] = chosen_id
+        if chosen_id and chosen_id in available:
+            prof = available[chosen_id]
+            status = provider_profiles.auth_status(provider, prof.dir)
+            if status.logged_in is False:
+                p.say(
+                    f"  Note: {provider} profile {prof.id} is not signed in yet. "
+                    f"Run: {provider_profiles.login_hint(provider, prof.dir)}"
+                )
+            elif (
+                status.logged_in is True
+                and prof.email
+                and status.email
+                and prof.email.lower() != status.email.lower()
+            ):
+                p.say(
+                    f"  Note: {provider} is currently signed in as {status.email}, while "
+                    f"profile {prof.id} expects {prof.email}. "
+                    f"Run: {provider_profiles.login_hint(provider, prof.dir, switch=True)}"
+                )
+
+
 def _ticket_server(
     p: Prompter,
     root: Path,
@@ -864,6 +1054,7 @@ def setup_project(p: Prompter, root: Path) -> dict[str, Any]:
         )
 
     _account(p, root, cfg, global_cfg)
+    _project_profiles(p, cfg, global_cfg)
     _other_setups(p, root, cfg, global_cfg.get("lead", {}).get("provider", ""))
 
     paths.ensure()
