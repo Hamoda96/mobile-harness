@@ -532,18 +532,34 @@ def facts(root: Path, platforms: list[str], sources: Sources | None = None) -> s
     sources = sources or Sources(root)
     found: set[str] = set()
     if {"android", "kmp"} & set(platforms):
-        build = "\n".join(f.text for f in sources.files("build.gradle.kts", "build.gradle"))
-        build += "\n" + "\n".join(f.text for f in sources.files(".versions.toml"))
+        from ..platforms.android import gradle as android_gradle
+        from ..platforms.android import project as android_project
+
+        build = "\n".join(f.text for f in sources.files(".gradle", ".gradle.kts"))
+        toml_files = sources.files(".versions.toml")
+        build += "\n" + "\n".join(f.text for f in toml_files)
+        build += "\n" + android_project.shared_build_text(root)
         if COMPOSE.search(build):
             found.add("compose")
         if "androidx.navigation3" in build or "navigation3" in build:
             found.add("navigation3")
         majors = [int(next(g for g in m.groups() if g)) for m in AGP.finditer(build)]
+        for toml in toml_files:
+            cat = android_gradle.load_catalog(toml.name, root / toml.rel)
+            for ver in (
+                cat.plugin_versions.get("com.android.application"),
+                cat.plugin_versions.get("com.android.library"),
+                cat.library_versions.get("com.android.tools.build:gradle"),
+                cat.versions.get("android.gradle.plugin"),
+                cat.versions.get("agp"),
+            ):
+                if ver and (ver_match := re.match(r"(\d+)", ver)):
+                    majors.append(int(ver_match.group(1)))
         if majors and min(majors) < 9:
             found.add("agp-before-9")
         if COCOAPODS.search(build):
             found.add("cocoapods")
-        if any("/res/layout" in rel for rel in sources.paths(".xml")):
+        if any("/res/layout" in f"/{rel}" for rel in sources.paths(".xml")):
             found.add("views")
         if sources.main(".java"):
             found.add("java")

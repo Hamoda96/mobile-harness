@@ -206,7 +206,7 @@ def detect(ctx: DiffContext) -> list[Finding]:
             findings += _manifest(change)
         elif name in ("build.gradle", "build.gradle.kts"):
             findings += _gradle(change)
-        elif path.endswith("libs.versions.toml"):
+        elif path.endswith(".versions.toml"):
             findings += _catalog(change)
         elif name == "Info.plist":
             findings += _plist(change)

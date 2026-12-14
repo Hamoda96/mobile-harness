@@ -115,7 +115,7 @@ def application_id(module: Module, variant: str) -> str | None:
                 return str(data["applicationId"])
     text = _strip_comments(_read(module.build_file)) if module.build_file else ""
     match = re.search(r"\bapplicationId\s*=?\s*[\"']([\w.]+)[\"']", text)
-    return match.group(1) if match else module.namespace
+    return match.group(1) if match else (module.application_id or module.namespace)
 
 
 def device_epoch(adb: str, serial: str) -> float | None:

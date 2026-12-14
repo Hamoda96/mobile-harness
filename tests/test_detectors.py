@@ -195,6 +195,15 @@ class DetectorTests(TempHomeTestCase):
         self.write("app/src/main/java/app/ui/theme/Color.kt", "val Brand = Color(0xFF112233)\n")
         self.assertFalse([f for f in self.findings() if f.detector == "design-system"])
 
+    def test_custom_version_catalog_triggers_store_impact_and_stack_lock(self) -> None:
+        self.write(
+            "gradle/ops.versions.toml",
+            '[libraries]\nkoin = { module = "io.insert-koin:koin-android", version = "4.0.0" }\n',
+        )
+        text = self.messages()
+        self.assertIn("New library in the version catalog: io.insert-koin:koin-android", text)
+        self.assertIn("already uses Hilt", text)
+
 
 if __name__ == "__main__":
     unittest.main()

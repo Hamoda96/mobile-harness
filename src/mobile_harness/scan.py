@@ -91,13 +91,7 @@ def _android_lines(root: Path, sources: Sources) -> list[str]:
             + "; ".join(f"{m.path}: {', '.join(m.flavors)}" for m in flavored)
             + " [detected]"
         )
-    locales = sorted(
-        {
-            rel.split("/res/", 1)[1].split("/", 1)[0].removeprefix("values-")
-            for rel in sources.paths("strings.xml")
-            if "/src/main/res/values-" in f"/{rel}"
-        }
-    )
+    locales = android_project.translation_locales(root, sources)
     if locales:
         lines.append(f"- Translations: {', '.join(locales)} [detected]")
     lines += [f"- {line} [detected]" for line in gates.describe(gates.find(project))]

@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .project import AndroidProject, Module, _read, _strip_comments, shared_build_text
+from .project import AndroidProject, Module, shared_build_text
 
 
 @dataclass(frozen=True)
@@ -89,11 +89,8 @@ class Found:
 
 
 def find(project: AndroidProject) -> Found:
-    shared = shared_build_text(project.root)
-    texts = {
-        path: _strip_comments(_read(module.build_file)) if module.build_file else ""
-        for path, module in project.modules.items()
-    }
+    shared = shared_build_text(project.root, project.included_builds or None)
+    texts = {path: project.effective_build_text(path) for path in project.modules}
     style: dict[str, list[str]] = {}
     for tool in STYLE_TOOLS:
         modules = [path for path, text in texts.items() if _applies(tool, text)]
