@@ -41,15 +41,20 @@ class ClaudeProvider(Provider):
         argv = [exe, "-p", "--output-format", "json"]
         if call.model:
             argv += ["--model", call.model]
+        if call.effort:
+            argv += ["--effort", call.effort]
         if call.resume:
             argv += ["--resume", call.resume]
         if call.schema is not None:
             argv += ["--json-schema", json.dumps(call.schema, separators=(",", ":"))]
+        if call.disable_mcp:
+            argv += ["--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
         # Read-only roles: anything that is not explicitly allowed is refused, never asked.
         argv += ["--permission-mode", "acceptEdits" if call.write else "dontAsk"]
         argv += ["--permission-prompts", "none"]
         allowed = [f"Bash({command} *)" for command in call.allowed_commands]
-        allowed += list(call.allowed_tools)
+        if not call.disable_mcp:
+            allowed += list(call.allowed_tools)
         if allowed:
             argv.append("--allowedTools=" + ",".join(allowed))
         if not call.write:

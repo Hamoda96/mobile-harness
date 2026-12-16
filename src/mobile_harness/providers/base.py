@@ -39,6 +39,8 @@ class AgentCall:
     timeout_s: float = 30 * 60
     allowed_commands: tuple[str, ...] = READ_ONLY_COMMANDS
     allowed_tools: tuple[str, ...] = ()  # MCP tools it may use without asking
+    disable_mcp: bool = False  # skip loading MCP server tool schemas to save input tokens
+    effort: str | None = None  # optional reasoning effort hint: low | medium | high
     env: dict[str, str] = field(default_factory=dict)
     profile: str = ""  # selected profile id from [provider_profiles.<provider>], "" = CLI default
     expected_email: str = ""  # expected signed-in email (verified before a run when set)

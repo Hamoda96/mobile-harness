@@ -1,0 +1,11 @@
+{
+  "identifier": "office",
+  "description": "Allow only the local main window to pick folders and deliver notifications",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "dialog:allow-open",
+    "dialog:allow-message",
+    "notification:default"
+  ]
+}

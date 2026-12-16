@@ -21,3 +21,8 @@ Thumbs.db
 
 # mobile-harness's own runtime folder, if you dogfood it on this repo
 .mobile-harness/
+
+# Desktop build intermediates
+desktop/node_modules/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/

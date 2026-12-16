@@ -11,6 +11,7 @@ SCHEMA_VERSION = 1
 PROVIDERS = ("claude", "codex", "agy")
 ROLES = ("planner", "implementer", "qa")
 SIZES = ("S", "M", "L")
+EFFICIENCY_MODES = ("auto", "fast", "balanced", "thorough")
 TESTERS = ("user", "agent", "both", "checks_only")
 
 # Vendors behind each provider CLI. Cross-vendor review compares vendors, not CLIs.
@@ -95,6 +96,12 @@ DEFAULT_GLOBAL: dict[str, Any] = {
     # Token budget caps are off by default (spend is still tracked and shown per agent).
     # Set budget.enabled = true to enforce a hard stop when budget.<S|M|L> (> 0) is reached.
     "budget": {"enabled": False, "S": 60000, "M": 400000, "L": 1200000},
+    # Token efficiency preset:
+    # - auto: analyzes task size, scope & risk (0 tokens) to pick fast / balanced / thorough
+    # - fast: single warm Implementer + zero-token gates for S & M (lowest tokens)
+    # - balanced: Zero-MCP sub-agents + delta resume + compact diffs + Planner/QA on M/L
+    # - thorough: full cross-vendor QA + full diffs + high/default effort
+    "efficiency": {"mode": "balanced"},
     "limits": {
         "qa_rounds": 2,
         "build_fix_attempts": 3,
@@ -212,6 +219,9 @@ def validate(cfg: dict[str, Any]) -> list[str]:
     budget_cfg = cfg.get("budget", {})
     if not isinstance(budget_cfg.get("enabled", False), bool):
         problems.append("budget.enabled must be true or false")
+    eff_mode = cfg.get("efficiency", {}).get("mode", "balanced")
+    if eff_mode not in EFFICIENCY_MODES:
+        problems.append(f"efficiency.mode must be one of {', '.join(EFFICIENCY_MODES)}")
     for size in SIZES:
         value = budget_cfg.get(size)
         if value is not None and (

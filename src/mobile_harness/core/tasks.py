@@ -146,6 +146,8 @@ class Task:
     # Parts of the team turned off for an eval run (eval.off), fixed when the task starts:
     # planner, qa, checks, skills, code_map. Never set outside evals.
     ablated: list[str] = field(default_factory=list)
+    # Token efficiency preset recorded when the task starts: fast | balanced | thorough.
+    efficiency_mode: str = "balanced"
 
     # ---- serialisation -------------------------------------------------------------
 
@@ -208,13 +210,14 @@ def check_transition(task: Task, target: State, limits: Limits, *, tree: str | N
     if target not in TRANSITIONS[current]:
         raise TaskError(f"Cannot go from {current} to {target}.")
     small = task.size == Size.S
+    lean = small or (task.efficiency_mode == "fast" and task.size == Size.M)
 
     if current == State.CREATED:
         if target == State.CLOSED and task.type != TaskType.QUESTION:
             raise TaskError("Only a question can be closed without any work.")
         if target == State.QA and task.type != TaskType.REVIEW:
             raise TaskError("Only a review task starts with QA.")
-        if target == State.IMPLEMENTING and not small and "planner" not in task.ablated:
+        if target == State.IMPLEMENTING and not lean and "planner" not in task.ablated:
             raise TaskError(f"A size {task.size} task needs an approved plan first.")
         if task.type in (TaskType.REVIEW, TaskType.QUESTION) and target in (
             State.PLANNING,
@@ -239,7 +242,7 @@ def check_transition(task: Task, target: State, limits: Limits, *, tree: str | N
             "and ask the user."
         )
     no_qa = "qa" in task.ablated
-    if current == State.CHECKING and target == State.REVIEW_READY and not small and not no_qa:
+    if current == State.CHECKING and target == State.REVIEW_READY and not lean and not no_qa:
         raise TaskError(f"A size {task.size} task needs QA before review.")
     if current == State.CHECKING and target in (State.QA, State.REVIEW_READY):
         skipped = frozenset({"SKIPPED"}) if "checks" in task.ablated else frozenset()

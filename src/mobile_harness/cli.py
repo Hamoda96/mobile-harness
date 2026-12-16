@@ -1971,6 +1971,12 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
 # ---- parser ---------------------------------------------------------------------------------
 
 
+def cmd_ui(args: argparse.Namespace) -> int:
+    from .ui.server import launch
+
+    return launch(args.port, serve=args.serve, browser=not args.no_browser)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mobile-harness",
@@ -1978,6 +1984,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", metavar="<command>")
+
+    ui = sub.add_parser("ui", help="open the local virtual office")
+    ui.add_argument("--port", type=int, default=0, help="loopback port (default: automatic)")
+    ui.add_argument("--no-browser", action="store_true", help="print the private link only")
+    ui.add_argument("--serve", action="store_true", help="print the desktop JSON handshake")
+    ui.set_defaults(func=cmd_ui)
 
     setup = sub.add_parser("setup", help="set up this machine or this project (interactive)")
     setup.add_argument("scope", choices=["global", "project"])

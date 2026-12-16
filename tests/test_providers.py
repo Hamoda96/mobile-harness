@@ -145,6 +145,29 @@ class CommandTests(unittest.TestCase):
             self.assertNotIn(prompt, " ".join(argv))
             self.assertEqual(argv[argv.index("--mode") + 1], "plan")
 
+    def test_efficiency_flags_isolate_mcp_and_set_effort(self) -> None:
+        argv, _ = ClaudeProvider().command(
+            self.call(disable_mcp=True, effort="low", allowed_tools=("mcp__linear__list",)),
+            "claude",
+        )
+        self.assertIn("--strict-mcp-config", argv)
+        self.assertIn('{"mcpServers":{}}', argv)
+        self.assertEqual(argv[argv.index("--effort") + 1], "low")
+        self.assertFalse(any("mcp__linear__list" in a for a in argv))
+
+        with _TempDir() as work:
+            argv, _ = CodexProvider().command(
+                self.call(work_dir=work, disable_mcp=True, effort="medium"), "codex"
+            )
+            self.assertIn("mcp_servers={}", argv)
+            self.assertIn('model_reasoning_effort="medium"', argv)
+
+            argv, _ = AgyProvider().command(
+                self.call(work_dir=work, disable_mcp=True, effort="low"), "agy"
+            )
+            self.assertIn("--disable-slash-commands", argv)
+            self.assertEqual(argv[argv.index("--effort") + 1], "low")
+
 
 class ParseTests(unittest.TestCase):
     call = AgentCall(role="qa", prompt="p", cwd=Path("."), work_dir=Path("missing"), schema=QA)

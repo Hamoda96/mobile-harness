@@ -28,6 +28,10 @@ class CodexProvider(Provider):
         options = ["--json", "--output-last-message", str(last)]
         if call.model:
             options += ["--model", call.model]
+        if call.effort:
+            options += ["-c", f'model_reasoning_effort="{call.effort}"']
+        if call.disable_mcp:
+            options += ["-c", "mcp_servers={}"]
         if call.schema is not None:
             schema_path = call.work_dir / "codex-schema.json"
             schema_path.write_text(json.dumps(call.schema), encoding="utf-8")

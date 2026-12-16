@@ -291,7 +291,7 @@ def run_hook(cli: str, stdin_text: str, env: dict[str, str] | None = None) -> tu
                 "guard", cli=cli, role=role, verdict="approved", action=decision.approval_action
             )
             return 0, "", ""
-        if not asks_inline(cli, role):
+        if not asks_inline(cli, role) or env.get("MOBILE_HARNESS_UI_LEAD"):
             request = approvals.request(
                 decision.approval_kind,
                 decision.approval_action,
@@ -300,6 +300,9 @@ def run_hook(cli: str, stdin_text: str, env: dict[str, str] | None = None) -> tu
                 agent=f"{cli}:{role}",
             )
             message = approval_message(request.id, decision.reason)
+            if env.get("MOBILE_HARNESS_UI_LEAD"):
+                message = f"Waiting for approval {request.id} in the virtual office. {message}"
+                decision = Decision(Verdict.DENY, message)
     if decision.verdict != Verdict.ALLOW:
         log.event(
             "guard",

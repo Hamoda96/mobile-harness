@@ -20,10 +20,11 @@ from pathlib import Path
 from typing import Any
 
 from .. import accounts, architecture, codemap, config, conventions, mcp, proc, skills, testaccounts
-from ..config.schema import DEFAULT_DONE, ROLES, VENDOR
+from ..config.schema import DEFAULT_DONE, EFFICIENCY_MODES, ROLES, VENDOR
 from ..debuglog import DebugLog
 from ..detectors import Finding, Severity, run_all
 from ..detectors.base import build_context
+from ..guard.globs import matches
 from ..paths import ProjectPaths, find_project_root
 from ..platforms import app_device, kmp, maestro, quiet
 from ..platforms.android import checks as android_checks
@@ -68,6 +69,102 @@ from .tasks import (
 )
 
 MAX_DIFF_CHARS = 120_000
+COMPACT_DIFF_CHARS = 50_000
+LOCKFILE_GLOBS = (
+    "**/package-lock.json",
+    "package-lock.json",
+    "**/Cargo.lock",
+    "Cargo.lock",
+    "**/yarn.lock",
+    "yarn.lock",
+    "**/pnpm-lock.yaml",
+    "pnpm-lock.yaml",
+    "**/Podfile.lock",
+    "Podfile.lock",
+    "**/pubspec.lock",
+    "pubspec.lock",
+)
+EXTERNAL_HINTS = ("http://", "https://", "figma", "notion", "sentry", "linear", "jira", "zoho")
+THOROUGH_HINTS = (
+    "migration",
+    "migrate",
+    "schema",
+    "database",
+    "room",
+    "sql",
+    "auth",
+    "oauth",
+    "payment",
+    "checkout",
+    "billing",
+    "security",
+    "encryption",
+    "keystore",
+    "manifest",
+    "permission",
+    "proguard",
+    "gradle",
+    "agp",
+    "refactor",
+    "rewrite",
+    "architecture",
+    "deep link",
+    "deeplink",
+    "memory leak",
+    "قاعدة بيانات",
+    "دفع",
+    "صلاحيات",
+    "تسجيل دخول",
+    "تشفير",
+    "إعادة هيكلة",
+    "ريفاكتور",
+)
+BALANCED_HINTS = (
+    "all screens",
+    "every screen",
+    "entire app",
+    "whole app",
+    "multiple modules",
+    "across",
+    "redesign",
+    "from scratch",
+    "new module",
+    "end-to-end",
+    "plan",
+    "design",
+    "compare",
+    "options",
+    "كل الشاشات",
+    "المشروع كله",
+    "من الصفر",
+    "موديول جديد",
+    "خطة",
+)
+FAST_MAX_FILES = 6
+
+
+def choose_efficiency_mode(
+    title: str, request: str, task_type: TaskType, size: Size
+) -> tuple[str, str]:
+    """Zero-token classifier that picks fast, balanced, or thorough for a task."""
+    text = f"{title}\n{request}".lower()
+    if size == Size.L or task_type == TaskType.UPGRADE:
+        why = "large task" if size == Size.L else "upgrade task"
+        return "thorough", why
+    if hit := next((k for k in THOROUGH_HINTS if k in text), None):
+        return "thorough", f"high-risk area ({hit})"
+    if size == Size.S:
+        return "fast", "small localized task"
+    # Size.M: use balanced when broad scope, external references, or long spec; else fast.
+    if hit := next((k for k in EXTERNAL_HINTS if k in text), None):
+        return "balanced", f"references external context ({hit})"
+    if hit := next((k for k in BALANCED_HINTS if k in text), None):
+        return "balanced", f"broader scope ({hit})"
+    if len(request.strip()) > 500:
+        return "balanced", "detailed multi-part specification"
+    return "fast", "clear localized medium task"
+
+
 WORKING_STATES = frozenset(
     {State.IMPLEMENTING, State.CHECKING, State.QA, State.QA_FAILED, State.DEVICE_TEST}
 )
@@ -251,9 +348,68 @@ class Harness:
         fresh = codemap.refresh(self.root, self.cfg, self.log)
         return codemap.role_note(self.root, role, fresh=fresh)
 
-    def understanding(self, limit: int = 6000) -> str:
+    def user_language(self) -> str:
+        lead = self.cfg.get("lead", {})
+        return str(lead.get("language_label") or lead.get("language") or "English")
+
+    def efficiency_mode(self, task: Task | None = None) -> str:
+        if task is not None and task.efficiency_mode in ("fast", "balanced", "thorough"):
+            return task.efficiency_mode
+        mode = str((self.cfg.get("efficiency") or {}).get("mode") or "balanced")
+        return mode if mode in EFFICIENCY_MODES else "balanced"
+
+    def skip_planner(self, task: Task) -> bool:
+        mode = self.efficiency_mode(task)
+        return (
+            task.size == Size.S
+            or "planner" in task.ablated
+            or (mode == "fast" and task.size == Size.M)
+        )
+
+    def skip_qa(self, task: Task) -> bool:
+        mode = self.efficiency_mode(task)
+        return (
+            task.size == Size.S or "qa" in task.ablated or (mode == "fast" and task.size == Size.M)
+        )
+
+    def _disable_mcp(self, role: str, task: Task) -> bool:
+        if role == device_session.ROLE:
+            return False
+        if role in ("implementer", "qa"):
+            return True
+        if role == "planner":
+            if self.efficiency_mode(task) == "thorough":
+                return False
+            req = (task.request or "").lower()
+            ticket_key = str((self.cfg.get("tickets") or {}).get("key") or "").strip().lower()
+            has_ext = any(h in req for h in EXTERNAL_HINTS) or (
+                bool(ticket_key) and f"{ticket_key}-" in req
+            )
+            return not has_ext
+        return False
+
+    def _effort(self, role: str, task: Task) -> str | None:
+        if role == device_session.ROLE:
+            return None
+        mode = self.efficiency_mode(task)
+        if mode == "thorough":
+            return None
+        if task.size == Size.S:
+            return "low"
+        if task.size == Size.M:
+            return "medium"
+        return "high" if mode == "fast" else None
+
+    def understanding(self, limit: int | None = None) -> str:
         if not self.paths.understanding.exists():
             return "(not scanned yet; read the code)"
+        if limit is None:
+            has_map = (
+                not self.off("code_map")
+                and codemap.enabled(self.cfg)
+                and codemap.executable() is not None
+            )
+            limit = 2500 if (has_map and self.efficiency_mode() != "thorough") else 6000
         return self.paths.understanding.read_text(encoding="utf-8")[:limit]
 
     def budget_left(self, task: Task) -> int | None:
@@ -283,6 +439,7 @@ class Harness:
         role: str,
         prompt: str,
         *,
+        resume_prompt: str | None = None,
         write: bool = False,
         author_vendor: str | None = None,
         work: Path | None = None,
@@ -296,6 +453,8 @@ class Harness:
         previous = {} if tester else task.agents.get(role, {})
         chosen = task.models.get(settings_role(role)) or {}
         limit = float(self.cfg.get("limits", {}).get("agent_timeout_min", 30)) * 60
+        disable_mcp = self._disable_mcp(role, task)
+        effort = self._effort(role, task)
 
         def make_call(provider: str) -> AgentCall:
             model = chosen.get("model") if chosen.get("provider") == provider else None
@@ -304,15 +463,17 @@ class Harness:
             same_agent = (
                 previous.get("provider") == provider and previous.get("profile", "") == profile_id
             )
+            resume_id = previous.get("session") if same_agent else None
+            turn_prompt = resume_prompt if (resume_id and resume_prompt) else prompt
             return AgentCall(
                 role=role,
-                prompt=prompt,
+                prompt=turn_prompt,
                 cwd=self.root,
                 work_dir=work,
                 write=write,
                 model=model or model_for(self.cfg, provider, role, str(task.size)),
                 schema=ROLE_SCHEMAS[role],
-                resume=previous.get("session") if same_agent else None,
+                resume=resume_id,
                 timeout_s=timeout_s or limit,
                 env={
                     **quiet.ENV,
@@ -320,9 +481,15 @@ class Harness:
                     "MOBILE_HARNESS_ROLE": role,
                     "MOBILE_HARNESS_TASK": task.id,
                 },
-                allowed_tools=tuple(mcp.claude_agent_tools(self.root, write, device=tester))
-                if provider == "claude"
-                else (),
+                allowed_tools=()
+                if disable_mcp
+                else (
+                    tuple(mcp.claude_agent_tools(self.root, write, device=tester))
+                    if provider == "claude"
+                    else ()
+                ),
+                disable_mcp=disable_mcp,
+                effort=effort,
                 profile=profile_id,
                 expected_email=profile.email if profile is not None else "",
             )
@@ -395,6 +562,15 @@ def start_task(
             data={"dirty": dirty},
         )
     task = h.store.create(title, request, task_type, size)
+    configured_mode = h.efficiency_mode()
+    auto_note = ""
+    if configured_mode == "auto":
+        resolved_mode, reason = choose_efficiency_mode(title, request, task_type, size)
+        task.efficiency_mode = resolved_mode
+        task.record_decision("efficiency_auto", resolved=resolved_mode, reason=reason)
+        auto_note = f", mode auto -> {resolved_mode}: {reason}"
+    else:
+        task.efficiency_mode = configured_mode
     task.base_head, task.base_tree, task.agent_tree = head, tree, tree
     task.ablated = [c for c in COMPONENTS if c in (h.cfg.get("eval", {}).get("off") or [])]
     if task.ablated:
@@ -423,14 +599,14 @@ def start_task(
         return StepResult(True, "Questions need no task: answer from the code directly.")
     nxt = (
         "mobile-harness task step plan"
-        if task.size != Size.S and task_type not in (TaskType.REVIEW,)
+        if not h.skip_planner(task) and task_type not in (TaskType.REVIEW,)
         else "mobile-harness task run --background"
     )
     return StepResult(
         True,
-        f"Started task {task.id} ({task.type}, size {task.size}).\nNext: {nxt}",
+        f"Started task {task.id} ({task.type}, size {task.size}{auto_note}).\nNext: {nxt}",
         str(task.state),
-        {"task": task.id},
+        {"task": task.id, "efficiency_mode": task.efficiency_mode},
     )
 
 
@@ -469,19 +645,36 @@ def plan_step(h: Harness) -> StepResult:
     if task.state != State.PLANNING:
         h.move(task, State.PLANNING)
     final_round = task.counters["question_rounds"] >= h.limits.question_rounds
+    answers_text = h.read_text(task, "answers.md").strip()
+    language = h.user_language()
     prompt = render(
         "planner",
         platforms=", ".join(h.platforms()) or "mobile",
+        language=language,
         request=task.request,
         understanding=h.understanding(),
         rules=h.project_rules("planner") + h.code_map("planner"),
-        answers=h.read_text(task, "answers.md") or "(none)",
+        answers=answers_text or "(none)",
         round=task.counters["question_rounds"] + 1,
         max_rounds=h.limits.question_rounds,
     )
     if final_round:
         prompt += "\n\nThis is the last round: do not ask questions; state assumptions and plan."
-    outcome = h.run_agent(task, "planner", prompt)
+    resume_prompt = None
+    if answers_text:
+        resume_prompt = (
+            "## Latest answers and feedback from the user\n\n"
+            f"{answers_text}\n\n"
+            f"Round {task.counters['question_rounds'] + 1} of {h.limits.question_rounds}. "
+            f"Write every user-facing field concisely in {language} "
+            "(keep file paths and code names in English). "
+            "Update your plan and return only the JSON object."
+        )
+        if final_round:
+            resume_prompt += (
+                " This is the last round: do not ask questions; state assumptions and plan."
+            )
+    outcome = h.run_agent(task, "planner", prompt, resume_prompt=resume_prompt)
     if not outcome.ok:
         return h.block(task, outcome.explain())
     data = outcome.result.data or {}
@@ -598,8 +791,16 @@ def implement_step(h: Harness, fix: list[str] | None = None) -> StepResult:
         rules=h.project_rules("implementer") + h.code_map("implementer"),
         fix_section=fix_section,
     )
+    resume_prompt = (
+        f"{fix_section}\n\n"
+        "Fix only these issues in the current workspace without redoing unrelated work. "
+        "Return only the JSON object: status (done, partial or cannot), summary, "
+        "files_changed, tests_added, could_not, notes."
+        if fix_section
+        else None
+    )
     before = snapshot.write_tree(h.root)
-    outcome = h.run_agent(task, "implementer", prompt, write=True)
+    outcome = h.run_agent(task, "implementer", prompt, resume_prompt=resume_prompt, write=True)
     after = snapshot.write_tree(h.root)
     changed = [c.path for c in snapshot.changed_files(h.root, before, after)]
     task.agent_files = sorted(set(task.agent_files) | set(changed))
@@ -850,10 +1051,21 @@ def check_step(h: Harness) -> StepResult:
 
 def _diff_for_review(h: Harness, task: Task, tree: str) -> str:
     stored = h.read_text(task, "review.diff")
-    diff = stored or snapshot.diff(h.root, task.base_tree or snapshot.EMPTY_TREE, tree)
+    if stored:
+        diff = stored
+    else:
+        base = task.base_tree or snapshot.EMPTY_TREE
+        if h.efficiency_mode(task) != "thorough":
+            skip = [*(h.cfg.get("paths", {}).get("generated") or []), *LOCKFILE_GLOBS]
+            changes = snapshot.changed_files(h.root, base, tree)
+            keep = [f":(literal){c.path}" for c in changes if not matches(c.path, skip)]
+            diff = snapshot.diff(h.root, base, tree, *keep) if keep else ""
+        else:
+            diff = snapshot.diff(h.root, base, tree)
     diff = redact(diff)
-    if len(diff) > MAX_DIFF_CHARS:
-        diff = diff[:MAX_DIFF_CHARS] + "\n... (diff cut here: read the remaining files directly)"
+    cap = MAX_DIFF_CHARS if h.efficiency_mode(task) == "thorough" else COMPACT_DIFF_CHARS
+    if len(diff) > cap:
+        diff = diff[:cap] + "\n... (diff cut here: read the remaining files directly)"
     return diff
 
 
@@ -886,6 +1098,7 @@ def qa_step(h: Harness) -> StepResult:
     author = task.agents.get("implementer", {}).get("provider")
     prompt = render(
         "qa",
+        language=h.user_language(),
         you_asked="\n".join(f"- {x}" for x in plan_data.get("you_asked", [])) or task.request,
         acceptance="\n".join(
             f"AC{a['id']}. {a['text']} (evidence: {a['evidence']})"
@@ -1425,12 +1638,12 @@ def _edits_message(files: list[str]) -> str:
     )
 
 
-def _code_step_next(task: Task) -> bool:
+def _code_step_next(h: Harness, task: Task) -> bool:
     """True when the next step builds on the files: implement, check or review."""
     if task.type in (TaskType.REVIEW, TaskType.QUESTION):
         return False
     if task.state == State.CREATED:
-        return task.size == Size.S or "planner" in task.ablated
+        return h.skip_planner(task)
     return task.state in (
         State.APPROVED,
         State.CHANGE_REQUESTED,
@@ -1443,14 +1656,14 @@ def _code_step_next(task: Task) -> bool:
 
 def _pipeline_step(h: Harness, task: Task) -> StepResult | None:
     """Run the next step for the task's state. None means the task needs the user."""
-    if _code_step_next(task):
+    if _code_step_next(h, task):
         edits = outside_edits(h, task)
         if edits:
             h.log.event("outside_edits", task=task.id, files=edits[:50], state=str(task.state))
             return h.block(task, _edits_message(edits))
     state = task.state
     changes_code = task.type not in (TaskType.REVIEW, TaskType.QUESTION)
-    no_plan = task.size == Size.S or "planner" in task.ablated
+    no_plan = h.skip_planner(task)
     if state == State.PLANNING or (state == State.CREATED and not no_plan and changes_code):
         return plan_step(h)
     if state in (State.APPROVED, State.CHANGE_REQUESTED) or (
@@ -1470,7 +1683,18 @@ def _pipeline_step(h: Harness, task: Task) -> StepResult | None:
                 + result.message,
             )
         if result.ok:
-            no_qa = task.size == Size.S or "qa" in task.ablated
+            if (
+                task.efficiency_mode == "fast"
+                and task.size == Size.M
+                and len(task.agent_files) > FAST_MAX_FILES
+            ):
+                task.efficiency_mode = "balanced"
+                task.record_decision(
+                    "efficiency_escalated",
+                    reason=f"touched {len(task.agent_files)} files (> {FAST_MAX_FILES})",
+                )
+                h.store.save(task)
+            no_qa = h.skip_qa(task)
             target = State.REVIEW_READY if no_qa else State.QA
             h.move(task, target, tree=result.data["tree"])
             return result
@@ -1644,7 +1868,10 @@ def start_background(h: Harness) -> StepResult:
             stdin=subprocess.DEVNULL,
             stdout=log_file,
             stderr=subprocess.STDOUT,
-            env={**os.environ, RUNNER_TOKEN_ENV: token},
+            env={
+                **{k: v for k, v in os.environ.items() if not k.startswith("MOBILE_HARNESS_UI_")},
+                RUNNER_TOKEN_ENV: token,
+            },
             **kwargs,
         )
     runner_file(h, task).write_text(

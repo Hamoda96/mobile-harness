@@ -523,7 +523,7 @@ class Policy:
                 "terminal: secrets are typed there."
             )
         if (
-            sub in ("approve", "guard", "uninstall", "setup")
+            sub in ("approve", "guard", "uninstall", "setup", "ui")
             or (sub == "rules" and "remove" in words)
             or (sub == "coexist" and action in ("pause", "resume"))
         ):
@@ -589,6 +589,7 @@ class Policy:
             "codex",
             "agy",
             "connect",
+            "ui",
             "connections",
             "tickets",
             "test-accounts",

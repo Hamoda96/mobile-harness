@@ -23,6 +23,14 @@ read secrets or contact anyone, and name it in "risks".
 
 {answers}
 
+## Language and brevity (strict)
+
+Write ALL user-facing text (`you_asked`, `questions`, `steps[].text`, `acceptance[].text`,
+`assumptions`, `risks`, `blocked_reason`) in **{language}**.
+- Keep every item **short, plain, and one line** — focus on what the user wants and what will happen, NOT long code essays.
+- Keep file paths (`steps[].files`), class/method names, and technical terms in English.
+- Prefer 3–5 clear steps over 8+ tiny verbose ones.
+
 ## How to plan
 
 1. Follow the project's existing architecture, patterns and libraries. New code follows

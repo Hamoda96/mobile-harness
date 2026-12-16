@@ -34,6 +34,29 @@ review, or the Arabic layout breaks.
 - **A team behind it**: a Planner, an Implementer and a QA reviewer, each on the vendor and model you choose.
 - **Code, not prompts, enforces the process**: plan approval, snapshots, checks, evidence and reviews.
 
+### Virtual office (Browser & Desktop)
+
+Run `harness ui` (or open the packaged **Desktop app** for macOS, Windows and Linux) for a
+100% local, loopback-only visual workspace (`127.0.0.1`, no hosted server, zero extra Python
+dependencies):
+
+- **Interactive 2D company floor**: watch your team (`Lead`, `Planner`, `Implementer`,
+  `Quality gates`, `QA`, `Device tester`) walk between desks and lounge, hand off tasks over
+  desk phones, and light up monitors while working.
+- **Lead chat + per-agent channels**: chat with the Lead by default, see live handoff cards,
+  and click any employee on the floor (or tab) to inspect their live stream and output.
+- **Direct controls**: switch each role's provider (`claude` / `codex` / `agy`) and account
+  profile straight from their desk, pick projects with the native Finder / folder browser,
+  approve plans and Guard requests in one click, close finished tasks with or without
+  committing, and inspect live diffs, doctor health and per-agent spend.
+- **Optional voice input**: click the microphone button to dictate in Arabic, English, or
+  both mixed together (uses Gemini Flash / OpenAI key stored in your OS keychain, offline
+  local `whisper-cpp`, or browser speech).
+- **RTL & localization**: plans and QA summaries follow your configured `lead.language`,
+  with full RTL layout support.
+
+See the [virtual office guide](docs/ui.md) for setup, desktop builds and voice input.
+
 ## What makes it different
 
 | | |
@@ -47,6 +70,8 @@ review, or the Arabic layout breaks.
 | 🧾 **Evidence-first QA** | Every acceptance criterion gets a test, a screenshot, a log or a check. The report shows what was verified ✓ and what was not ⚠. |
 | 🔐 **Safety guard on every agent** | Native hooks in all three CLIs: no reading secrets, no store uploads, no pushes and no destructive commands without your one-time approval. |
 | ⛽ **Quota-aware fallback** | When a vendor hits its limit, the role moves to the next vendor you allowed, and resumes from the task file. Antigravity's quota is checked before each run, so no turn is wasted. |
+| ⚡ **Token efficiency modes** | `Auto`, `Fast`, `Balanced` and `Thorough` presets: Zero-MCP isolation for sub-agents, delta resume prompts, compact diffs, and zero-token `Auto` routing that uses a single warm Implementer on localized S/M tasks and escalates to QA if blast radius or risk grows. |
+| 🏢 **Local Virtual Office & voice** | Run `harness ui` in your browser or use the macOS/Windows/Linux desktop app: 2D animated studio floor, live per-agent channels, one-click role/account switching, native folder picker, and optional voice dictation (Gemini / OpenAI / local Whisper). |
 | 🎛️ **Models you control** | Defaults per role and task size, and an allowed list. The Lead may switch a model for one task only from your list, and says why. |
 | 🏛️ **Architecture-aware** | Detects how your app is built (MVVM or MVI, TCA, Bloc, Riverpod, Redux…), asks once which architecture new code follows, and gives every agent the same rules from official guidance. Legacy code keeps its existing style. |
 | 🧰 **Official skills, checked** | Setup offers the agent skills that fit your project, from Google, JetBrains and other trusted authors, pinned to a reviewed commit and hash, with telemetry off. Skills never outrank the team rules. With the caveman skill, the Lead's replies get short and keep every fact. |
@@ -112,7 +137,12 @@ mobile-harness setup project       # once per project: platforms, architecture, 
 mobile-harness doctor              # verify every agent is wired and the toolchain is ready
 ```
 
-Then open your lead in its CLI (for example `claude`) and talk to it:
+Then open the **Virtual Office** (`harness ui`), or open your lead in its CLI (for example `claude`) and talk to it:
+
+```bash
+harness ui                         # open the local virtual office in your browser
+harness connect                    # view & switch all accounts (Claude, Codex, agy, GitHub, MCP)
+```
 
 ```
 > Add an empty state to the orders screen.
@@ -146,7 +176,10 @@ Read more in [docs/safety.md](docs/safety.md) and [SECURITY.md](SECURITY.md).
 [lead]
 provider = "claude"        # claude | codex | agy
 name = "Lead"
-language = "en"
+language = "en"            # plans, QA summaries & Lead replies follow this language
+
+[efficiency]
+mode = "auto"              # auto | fast | balanced | thorough
 
 [roles.planner]
 providers = ["claude", "codex", "agy"]     # fallback order
@@ -175,6 +208,7 @@ enabled = true             # the code map: Graphify, on this computer, code only
 ## Documentation
 
 - [Quickstart](docs/quickstart.md): what to have ready on each platform, what setup asks, and your first tasks.
+- [Virtual office](docs/ui.md): browser and desktop app (`harness ui`), 2D studio, voice input setup, and local security model.
 - [Concepts](docs/concepts.md): the lead, the team, tasks, snapshots, gates, QA and the review pack.
 - [Architecture](docs/architecture.md): the modules, the files on disk, and one agent call step by step.
 - [Safety](docs/safety.md): the guard, approvals, secrets, tests that cannot be gamed, and the known gaps.

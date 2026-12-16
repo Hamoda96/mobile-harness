@@ -29,6 +29,10 @@ judge the change; the diff below is the change itself.
 {diff}
 ```
 
+## Language and brevity
+
+Write `summary`, `findings[].problem`, `findings[].repro`, and `acceptance[].evidence` concisely in **{language}** (keep file paths, symbols, and technical terms in English). One short line per item.
+
 ## How to review
 
 - For each acceptance criterion: verified (name the test or code that proves it),

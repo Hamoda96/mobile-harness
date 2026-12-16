@@ -1076,3 +1076,107 @@ class KmpFlowTests(FlowTestCase):
         assert checks is not None
         self.assertEqual(checks["builds"], {"Gradle": "PASS", "iOS": "PASS"})
         self.assertTrue(checks["not_built"][0].startswith("Apple targets were not compiled"))
+
+
+class EfficiencyTests(FlowTestCase):
+    def test_balanced_isolates_mcp_and_uses_delta_resume(self) -> None:
+        self.start(Size.M)
+        self.team.planner.append(QUESTIONS)
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        self.assertTrue(flow.answer(self.harness(), "Only settings").ok)
+        self.team.planner.append(PLAN)
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        self.assertTrue(flow.approve_plan(self.harness()).ok)
+        self.team.implementer.append(edit(("config.txt", f"key={FAKE_KEY}\n")))
+        self.team.implementer.append(edit(("config.txt", "key=from-local-config\n")))
+        self.team.qa.append(QA_PASS)
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+
+        # Planner (no external link), Implementer, and QA all skip MCP schemas.
+        for call in self.team.agent_calls:
+            self.assertTrue(call.disable_mcp, call.role)
+            self.assertEqual(call.effort, "medium", call.role)
+
+        # Resumed Planner and Implementer turns send compact delta prompts instead of full ones.
+        self.assertNotIn("# You are the Planner", self.team.prompts["planner"][1])
+        self.assertIn("Only settings", self.team.prompts["planner"][1])
+        self.assertNotIn("# You are the Implementer", self.team.prompts["implementer"][1])
+        self.assertIn("[secrets]", self.team.prompts["implementer"][1])
+
+    def test_planner_keeps_mcp_when_request_references_external_link(self) -> None:
+        res = flow.start_task(
+            self.harness(),
+            "Match Figma",
+            "Implement screen from https://figma.com/file/abc",
+            TaskType.FEATURE,
+            Size.M,
+        )
+        self.assertTrue(res.ok, res.message)
+        self.team.planner.append(PLAN)
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        self.assertFalse(self.team.agent_calls[0].disable_mcp)
+
+    def test_fast_mode_skips_planner_and_qa_on_medium_tasks(self) -> None:
+        h = self.harness()
+        cfg = config.load_project(h.paths)
+        cfg["efficiency"] = {"mode": "fast"}
+        config.save_project(cfg, h.paths)
+        self.start(Size.M)
+        self.team.implementer.append(edit((THEME, "val dark = true\n")))
+        result = flow.run_pipeline(self.harness())
+        self.assertTrue(result.ok, result.message)
+        self.assertEqual(self.state(), State.REVIEW_READY)
+        self.assertEqual(self.roles(), ["implementer"])
+        self.assertTrue(self.team.agent_calls[0].disable_mcp)
+        self.assertEqual(self.team.agent_calls[0].effort, "medium")
+
+    def test_auto_mode_picks_preset_from_task_and_escalates_wide_edits(self) -> None:
+        self.assertEqual(
+            flow.choose_efficiency_mode("Fix badge", "Update label", TaskType.BUGFIX, Size.M)[0],
+            "fast",
+        )
+        self.assertEqual(
+            flow.choose_efficiency_mode(
+                "Figma screen", "Match https://figma.com/file/123", TaskType.FEATURE, Size.M
+            )[0],
+            "balanced",
+        )
+        self.assertEqual(
+            flow.choose_efficiency_mode(
+                "DB migration", "Add Room migration for orders", TaskType.FEATURE, Size.M
+            )[0],
+            "thorough",
+        )
+        h = self.harness()
+        cfg = config.load_project(h.paths)
+        cfg["efficiency"] = {"mode": "auto"}
+        config.save_project(cfg, h.paths)
+        res = flow.start_task(
+            self.harness(), "Fix button", "Update button spacing", TaskType.BUGFIX, Size.M
+        )
+        self.assertTrue(res.ok, res.message)
+        self.assertIn("mode auto -> fast", res.message)
+        # If the Implementer unexpectedly edits > 6 files, auto-escalate to balanced so QA runs.
+        many_files = tuple((f"f{i}.kt", f"val x{i} = {i}\n") for i in range(7))
+        self.team.implementer.append(edit(*many_files))
+        self.team.qa.append(QA_PASS)
+        out = flow.run_pipeline(self.harness())
+        self.assertTrue(out.ok, out.message)
+        self.assertEqual(self.roles(), ["implementer", "qa"])
+        self.assertEqual(self.harness().store.require_active().efficiency_mode, "balanced")
+
+    def test_planner_and_qa_receive_configured_user_language(self) -> None:
+        h = self.harness()
+        cfg = config.load_project(h.paths)
+        lang = "Egyptian Arabic with English technical terms"
+        cfg["lead"] = {"language": lang}
+        config.save_project(cfg, h.paths)
+        self.start(Size.M)
+        self.team.planner.append(PLAN)
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        self.assertIn(lang, self.team.prompts["planner"][0])
+        self.assertTrue(flow.approve_plan(self.harness()).ok)
+        self.team.implementer.append(edit((THEME, "val dark = true\n")))
+        self.team.qa.append(QA_PASS)
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        self.assertIn(lang, self.team.prompts["qa"][0])

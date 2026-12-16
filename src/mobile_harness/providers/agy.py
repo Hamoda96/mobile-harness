@@ -153,6 +153,10 @@ class AgyProvider(Provider):
         argv += ["--mode", "accept-edits" if call.write else "plan"]
         if call.model:
             argv += ["--model", call.model]
+        if call.effort:
+            argv += ["--effort", call.effort]
+        if call.disable_mcp:
+            argv += ["--disable-slash-commands"]
         if call.resume:
             argv += ["--conversation", call.resume]
         if call.schema is not None:
