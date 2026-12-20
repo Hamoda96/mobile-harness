@@ -1350,3 +1350,126 @@ class ScenarioTests(FlowTestCase):
         self.assertIn("done first time", text)
         self.assertIn("# Problems", text)
         self.assertIn("No scenario for 999", text)
+
+
+class RouterTests(FlowTestCase):
+    """Rework is the costliest token: after a failed fix or QA the Implementer steps up."""
+
+    project_cfg = {
+        "roles": {"implementer": {"providers": ["claude", "agy", "codex"]}},
+        "allowed_models": {"claude": ["sonnet", "opus"]},
+        "models": {"claude": {"implementer": {"S": "sonnet", "M": "sonnet"}}},
+    }
+
+    def efforts(self) -> list[str | None]:
+        return [c.effort for c in self.team.agent_calls if c.role == "implementer"]
+
+    def test_a_fix_that_fails_again_moves_to_a_stronger_allowed_model(self) -> None:
+        self.start()
+        self.team.implementer += [
+            edit(("config.txt", f"key={FAKE_KEY}\n")),
+            edit(("config.txt", f"key={FAKE_KEY}\n")),
+            edit(("config.txt", "key=from-local-config\n")),
+        ]
+        result = flow.run_pipeline(self.harness())
+        self.assertTrue(result.ok, result.message)
+        models = [m for _, role, m in self.team.models if role == "implementer"]
+        self.assertEqual(models, ["sonnet", "sonnet", "opus"], "the first fix keeps the model")
+        self.assertEqual(self.efforts(), ["low", "low", "low"])
+        self.assertIn("steps up to claude opus because the checks failed again", result.message)
+        task = self.harness().store.require_active()
+        self.assertEqual(task.models["implementer"]["by"], "router")
+        decision = [d for d in task.decisions if d["what"] == "model"][-1]
+        self.assertEqual((decision["model"], decision["by"]), ("opus", "router"))
+        pack = flow.review_report(self.harness()).message
+        self.assertIn("implementer claude opus, low effort (the checks failed again", pack)
+
+    def test_at_the_top_of_the_ladder_it_raises_effort(self) -> None:
+        h = self.harness()
+        cfg = config.load_project(h.paths)
+        cfg["models"]["claude"]["implementer"]["S"] = "opus"
+        config.save_project(cfg, h.paths)
+        self.start()
+        self.team.implementer += [
+            edit(("config.txt", f"key={FAKE_KEY}\n")),
+            edit(("config.txt", f"key={FAKE_KEY}\n")),
+            edit(("config.txt", "key=from-local-config\n")),
+        ]
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        self.assertEqual(self.efforts(), ["low", "low", "medium"])
+        models = [m for _, role, m in self.team.models if role == "implementer"]
+        self.assertEqual(models, ["opus", "opus", "opus"])
+
+    def test_a_failed_qa_steps_up_once_per_round(self) -> None:
+        self.start(Size.M)
+        self.team.planner.append(PLAN)
+        flow.run_pipeline(self.harness())
+        self.assertTrue(flow.approve_plan(self.harness()).ok)
+        self.team.implementer += [
+            edit((THEME, "val dark = 1\n")),
+            edit((THEME, "val dark = 2\n")),
+        ]
+        self.team.qa += [QA_FAIL, QA_PASS]
+        result = flow.run_pipeline(self.harness())
+        self.assertTrue(result.ok, result.message)
+        models = [m for _, role, m in self.team.models if role == "implementer"]
+        self.assertEqual(models, ["sonnet", "opus"])
+        self.assertEqual(self.efforts(), ["medium", "medium"])
+
+    def test_the_users_choice_is_kept(self) -> None:
+        self.start()
+        chosen = flow.choose_model(
+            self.harness(), "implementer", "claude:sonnet", "the user wants it", user_choice=True
+        )
+        self.assertTrue(chosen.ok)
+        self.team.implementer += [
+            edit(("config.txt", f"key={FAKE_KEY}\n")),
+            edit(("config.txt", f"key={FAKE_KEY}\n")),
+            edit(("config.txt", "key=from-local-config\n")),
+        ]
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        models = [m for _, role, m in self.team.models if role == "implementer"]
+        self.assertEqual(models, ["sonnet"] * 3)
+        self.assertEqual(self.efforts(), ["low"] * 3)
+
+    def test_it_can_be_turned_off(self) -> None:
+        h = self.harness()
+        cfg = config.load_project(h.paths)
+        cfg["router"] = {"step_up": False}
+        config.save_project(cfg, h.paths)
+        self.start()
+        self.team.implementer += [
+            edit(("config.txt", f"key={FAKE_KEY}\n")),
+            edit(("config.txt", f"key={FAKE_KEY}\n")),
+            edit(("config.txt", "key=from-local-config\n")),
+        ]
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        models = [m for _, role, m in self.team.models if role == "implementer"]
+        self.assertEqual(models, ["sonnet"] * 3)
+
+    def test_next_step(self) -> None:
+        from mobile_harness.providers import models
+
+        cfg = {"allowed_models": {"claude": ["haiku", "opus"], "codex": ["a", "c"]}}
+        step = models.next_step(cfg, "claude", "haiku", "low")
+        self.assertEqual((step.model, step.effort, step.what), ("opus", "low", "model"))
+        step = models.next_step(cfg, "claude", "opus", "medium")
+        self.assertEqual((step.model, step.effort, step.what), ("opus", "high", "effort"))
+        self.assertIsNone(models.next_step(cfg, "claude", "opus", "high"))
+        self.assertIsNone(models.next_step(cfg, "claude", "opus", None), "CLI default effort")
+        # Codex has no ladder of ours: only effort, until the user gives one.
+        self.assertEqual(models.next_step(cfg, "codex", "a", "low").what, "effort")
+        cfg["router"] = {"ladder": {"codex": ["a", "b", "c"]}}
+        self.assertEqual(models.next_step(cfg, "codex", "a", "low").model, "c")
+        self.assertIn(
+            "steps up: haiku → opus, then more effort", "\n".join(models.summary(cfg, "claude"))
+        )
+        bad = {"router": {"step_up": "yes", "ladder": {"x": [], "codex": "a"}}}
+        self.assertEqual(
+            models.problems(bad),
+            [
+                "router.step_up must be true or false",
+                "router.ladder.x: unknown provider",
+                "router.ladder.codex must be a list of model names, weakest first",
+            ],
+        )

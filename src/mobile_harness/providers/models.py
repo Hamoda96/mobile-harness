@@ -40,6 +40,13 @@ RECOMMENDED: dict[str, dict[str, dict[str, str]]] = {
 }
 RECOMMENDED_ALLOWED = {"claude": ["haiku", "sonnet", "opus"]}
 
+# The step-up ladder: weakest first. After a failed fix or a failed QA the Implementer
+# moves to the next model on it that the user allows, or to more effort when there is
+# none. Codex and Antigravity rename their models often, so their ladders are the user's
+# (`router.ladder.<provider>`); without one they only step up in effort.
+LADDER: dict[str, list[str]] = {"claude": ["haiku", "sonnet", "opus", "fable"]}
+EFFORTS = ("low", "medium", "high")
+
 _MODEL_ID = re.compile(r"[a-z0-9][a-z0-9._:/\[\]-]*")
 _HIDDEN = {"hide", "hidden", "none", "internal"}
 
@@ -203,8 +210,45 @@ def apply_recommended(cfg: dict[str, Any], providers: list[str]) -> None:
             )
 
 
+def ladder(cfg: dict[str, Any], provider: str) -> list[str]:
+    """The provider's models from weakest to strongest: the user's, or ours."""
+    value = (cfg.get("router") or {}).get("ladder", {}).get(provider)
+    if isinstance(value, list) and value:
+        return [str(m) for m in value if str(m).strip()]
+    return list(LADDER.get(provider, []))
+
+
+@dataclass(frozen=True)
+class Step:
+    model: str  # "" = the CLI's default
+    effort: str | None  # None = the CLI's default
+    what: str  # "model" or "effort"
+
+
+def next_step(cfg: dict[str, Any], provider: str, model: str, effort: str | None) -> Step | None:
+    """One step up from (model, effort): a stronger allowed model on the ladder, else more
+    effort. None at the top. The CLI's default effort (None) counts as the top."""
+    rungs = ladder(cfg, provider)
+    allow = allowed(cfg, provider)
+    if model in rungs:
+        for candidate in rungs[rungs.index(model) + 1 :]:
+            if candidate in allow:
+                return Step(candidate, effort, "model")
+    if effort in EFFORTS[:-1]:
+        return Step(model, EFFORTS[EFFORTS.index(effort) + 1], "effort")
+    return None
+
+
 def problems(cfg: dict[str, Any]) -> list[str]:
     out = []
+    router = cfg.get("router", {})
+    if not isinstance(router.get("step_up", True), bool):
+        out.append("router.step_up must be true or false")
+    for provider, rungs in (router.get("ladder") or {}).items():
+        if provider not in PROVIDERS:
+            out.append(f"router.ladder.{provider}: unknown provider")
+        elif not isinstance(rungs, list) or not all(isinstance(m, str) for m in rungs):
+            out.append(f"router.ladder.{provider} must be a list of model names, weakest first")
     table = cfg.get("allowed_models", {})
     if not isinstance(table, dict):
         return ["allowed_models must be a table: allowed_models.<provider> = [models]"]
@@ -258,6 +302,12 @@ def summary(cfg: dict[str, Any], provider: str) -> list[str]:
         "  Allowed for the Lead to pick: "
         + (", ".join(allow) if allow else "none (the Lead keeps the defaults)")
     )
+    rungs = [m for m in ladder(cfg, provider) if m in allow]
+    if (cfg.get("router") or {}).get("step_up", True):
+        lines.append(
+            "  After a failed fix or QA the Implementer steps up: "
+            + (" → ".join(rungs) + ", then more effort" if len(rungs) > 1 else "more effort")
+        )
     for role in ROLES:
         picks = [default_for(cfg, provider, role, size) or "CLI default" for size in SIZES]
         if len(set(picks)) == 1:

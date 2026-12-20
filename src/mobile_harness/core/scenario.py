@@ -25,6 +25,7 @@ from typing import Any
 
 from ..redact import redact
 from .ledger import Usage
+from .report import model_choice
 from .tasks import State, Task
 
 # What a problem says about where the fix belongs.
@@ -296,9 +297,9 @@ def _team_lines(task: Task, runs: list[dict[str, Any]]) -> list[str]:
             f"| {usage.billable_tokens:,} | {float(run.get('duration_s') or 0) / 60:.1f} |"
         )
     choices = [
-        f"- {role}: {c.get('provider')} {c.get('model')}, chosen by {c.get('by')}: "
-        f"{_one_line(c.get('reason'), 200)}"
-        for role, c in task.models.items()
+        f"- {model_choice(d)}, chosen by {d.get('by') or 'lead'}: {_one_line(d.get('reason'), 200)}"
+        for d in task.decisions
+        if d["what"] == "model" and d.get("provider")
     ]
     if choices:
         lines += ["", "Models chosen for this task:", *choices]

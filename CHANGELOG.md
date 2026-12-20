@@ -26,6 +26,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - The default `efficiency.mode` in the README matches the code (`balanced`).
 
 ### Added
+- Step-up routing: when a fix fails the checks again or QA fails the change, the
+  Implementer's next try uses the next stronger model on the provider's ladder that the
+  allowed list has (Claude Code: haiku, sonnet, opus, fable), or more effort when there is
+  none. A model the user chose is kept. Every step is saved with its reason and shown in
+  the review pack and the scenario. `router.step_up` turns it off; `router.ladder.<provider>`
+  sets a ladder for Codex and Antigravity.
 - Architecture gate: a new import that crosses a layer the wrong way fails the gates for
   zero tokens. A screen or ViewModel may not import a network or storage library
   (Retrofit, Room, Alamofire, `dio`, `axios` and others) and a domain file may not import

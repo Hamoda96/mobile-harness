@@ -204,8 +204,19 @@ The reason is saved with the task and shown in the review pack. A model outside 
 needs you: the Lead adds `--user-choice` and the guard asks you to confirm. The rule that
 QA comes from another vendor than the author still applies.
 
-`mobile-harness models` shows the defaults and the allowed lists; `mobile-harness models
-refresh` asks each CLI again and shows new models that are not allowed yet.
+**Stepping up.** Rework costs the most tokens, so the harness does not keep retrying
+with the same setup. When a fix fails the checks again, or QA fails the change, the
+Implementer moves one step up for the next try: to the next stronger model on the
+provider's ladder that your allowed list has (for Claude Code: haiku, sonnet, opus,
+fable), or, when there is none, to more effort (low, medium, high). The first fix after
+failed checks keeps the model, since most of those are small. A model you chose for the
+task is kept. Each step is saved with its reason and shown in the review pack and the
+scenario. Codex and Antigravity rename their models often, so they only step up in effort
+until you give them a ladder (`router.ladder.codex = ["weakest", "...", "strongest"]`).
+Turn it off with `router.step_up = false`.
+
+`mobile-harness models` shows the defaults, the allowed lists and the step-up ladder;
+`mobile-harness models refresh` asks each CLI again and shows new models that are not allowed yet.
 
 ## Approvals
 

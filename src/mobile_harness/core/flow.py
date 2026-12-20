@@ -452,7 +452,7 @@ class Harness:
         chosen = task.models.get(settings_role(role)) or {}
         limit = float(self.cfg.get("limits", {}).get("agent_timeout_min", 30)) * 60
         disable_mcp = self._disable_mcp(role, task)
-        effort = self._effort(role, task)
+        effort = chosen.get("effort") or self._effort(role, task)
 
         def make_call(provider: str) -> AgentCall:
             model = chosen.get("model") if chosen.get("provider") == provider else None
@@ -1706,8 +1706,14 @@ def _pipeline_step(h: Harness, task: Task) -> StepResult | None:
             h.move(task, target, tree=result.data["tree"])
             return result
         if task.counters["build_fix_attempts"] < h.limits.build_fix_attempts:
+            routed = (
+                step_up(h, task, "implementer", "the checks failed again after a fix")
+                if task.counters["build_fix_attempts"] >= 1
+                else None
+            )
             fixed = implement_step(h, result.data.get("problems") or [result.message])
-            return StepResult(fixed.ok, f"{result.message}\n{fixed.message}", fixed.state)
+            lines = [result.message, *([routed] if routed else []), fixed.message]
+            return StepResult(fixed.ok, "\n".join(lines), fixed.state)
         return h.block(
             task,
             f"the checks still fail after {h.limits.build_fix_attempts} fixes.\n{result.message}",
@@ -1722,7 +1728,11 @@ def _pipeline_step(h: Harness, task: Task) -> StepResult | None:
                 "waive it, change the plan, or roll back.",
             )
         qa = h.load_json(task, "qa.json") or {}
-        return implement_step(h, _qa_fixes(qa) or ["QA failed; see qa.json"])
+        routed = step_up(h, task, "implementer", "QA failed the change")
+        fixed = implement_step(h, _qa_fixes(qa) or ["QA failed; see qa.json"])
+        if routed:
+            return StepResult(fixed.ok, f"{routed}\n{fixed.message}", fixed.state, fixed.data)
+        return fixed
     if state == State.DEVICE_TEST:
         return device_test_step(h)
     if state == State.REVIEW_READY and device_test_due(h, task):
@@ -2046,6 +2056,59 @@ def include_edits(h: Harness) -> StepResult:
         "Next: mobile-harness task run --background",
         str(task.state),
     )
+
+
+def step_up(h: Harness, task: Task, role: str, why: str) -> str | None:
+    """Rework is the costliest token: when a fix failed or QA failed, the role moves one
+    step up for the next try, to a stronger model the user allows or to more effort. A
+    model the user chose for the task is kept. Returns what changed, or None."""
+    if not (h.cfg.get("router") or {}).get("step_up", True) or h.budget_exceeded(task):
+        return None
+    chosen = task.models.get(role) or {}
+    if chosen.get("by") == "user":
+        return None
+    provider = (task.agents.get(role) or {}).get("provider") or chosen.get("provider")
+    if not provider:
+        return None
+    if chosen.get("provider") == provider and chosen.get("model"):
+        model = str(chosen["model"])
+    else:
+        model = model_for(h.cfg, provider, role, str(task.size)) or ""
+    effort = chosen.get("effort") or h._effort(role, task)
+    step = provider_models.next_step(h.cfg, provider, model, effort)
+    if step is None:
+        return None
+    reason = f"{why}: one step up"
+    task.models[role] = {
+        "provider": provider,
+        "model": step.model,
+        "effort": step.effort,
+        "reason": reason,
+        "by": "router",
+    }
+    task.record_decision(
+        "model",
+        role=role,
+        provider=provider,
+        model=step.model or "default",
+        effort=step.effort or "default",
+        reason=reason,
+        by="router",
+    )
+    h.log.event(
+        "model_routed",
+        task=task.id,
+        role=role,
+        provider=provider,
+        model=step.model,
+        effort=step.effort,
+        step=step.what,
+        reason=why,
+    )
+    h.store.save(task)
+    if step.what == "model":
+        return f"The {role} steps up to {provider} {step.model} because {why}."
+    return f"The {role} steps up to {step.effort} effort because {why}."
 
 
 def choose_model(

@@ -93,6 +93,9 @@ DEFAULT_GLOBAL: dict[str, Any] = {
     },
     # allowed_models.<provider> = the models the Lead may pick for a role, with a reason.
     "allowed_models": {provider: [] for provider in PROVIDERS},
+    # router.step_up: after a failed fix or QA the Implementer moves one step up (a
+    # stronger allowed model on router.ladder.<provider>, weakest first, or more effort).
+    "router": {"step_up": True, "ladder": {}},
     # Token budget caps are off by default (spend is still tracked and shown per agent).
     # Set budget.enabled = true to enforce a hard stop when budget.<S|M|L> (> 0) is reached.
     "budget": {"enabled": False, "S": 60000, "M": 400000, "L": 1200000},
