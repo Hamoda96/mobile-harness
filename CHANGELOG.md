@@ -26,7 +26,20 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - The default `efficiency.mode` in the README matches the code (`balanced`).
 
 ### Added
+- Scenarios: when a task ends, `.mobile-harness/scenarios/<task>.md` tells what happened,
+  from your request to the outcome: questions and answers, the approved plan, every agent
+  run with its CLI, model, result and tokens, checks, reviews, problems and a timeline.
+  `mobile-harness scenarios` lists them with their outcome (done first time, done after
+  rework, stopped); `mobile-harness scenarios <task>` shows one, the open task included.
+- Problems: every failed check, failed review, change request, plan change, stop, failed
+  agent run, waiver and same-vendor review is appended to `.mobile-harness/problems.jsonl`
+  with the role, CLI, model and where the fix belongs, and summed up in `PROBLEMS.md`.
+  `mobile-harness problems` shows the totals. Both files outlive the task folder.
 - CI runs the desktop app's type check and tests on every pull request.
+
+### Fixed
+- Each QA review is saved in its own `qa-N.json`. A review after a change request used to
+  overwrite the previous one.
 
 ## [1.0.0rc2] - 2026-12-16
 

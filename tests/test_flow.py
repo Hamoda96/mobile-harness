@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import subprocess
 import sys
@@ -12,9 +13,9 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from mobile_harness import config
+from mobile_harness import cli, config
 from mobile_harness.config.schema import DEFAULT_PROJECT, deep_merge
-from mobile_harness.core import flow
+from mobile_harness.core import flow, scenario
 from mobile_harness.core.ledger import Usage
 from mobile_harness.core.locks import pid_alive
 from mobile_harness.core.tasks import (
@@ -1237,3 +1238,115 @@ class EfficiencyTests(FlowTestCase):
         self.team.qa.append(QA_PASS)
         self.assertTrue(flow.run_pipeline(self.harness()).ok)
         self.assertIn(lang, self.team.prompts["qa"][0])
+
+
+class ScenarioTests(FlowTestCase):
+    """A finished task leaves its story and its problems behind, readable after a push."""
+
+    def finish(self) -> flow.Harness:
+        h = self.harness()
+        flow.tested(h, "user")
+        self.assertTrue(flow.close(h).ok)
+        return self.harness()
+
+    def test_a_clean_small_task_is_done_first_time(self) -> None:
+        self.start()
+        self.team.implementer.append(edit(("README.md", "# My app\n")))
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        h = self.finish()
+        text = (scenario.scenarios_dir(h.paths.dir) / "001-dark-mode.md").read_text()
+        self.assertIn("Outcome: **done first time**", text)
+        self.assertIn("## What you asked", text)
+        self.assertIn("Add dark mode", text)
+        self.assertIn("| implementer | agy |", text)
+        items = scenario.load_problems(h.paths.dir)
+        self.assertEqual([i["kind"] for i in items], ["task_end"])
+        self.assertEqual(items[0]["outcome"], scenario.DONE_FIRST_TIME)
+        self.assertIn(
+            "1 finished task(s): 1 done first time", (h.paths.dir / "PROBLEMS.md").read_text()
+        )
+
+    def test_a_failed_review_and_a_change_request_are_problems(self) -> None:
+        self.start(Size.M)
+        self.team.planner.append(QUESTIONS)
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        self.assertTrue(flow.answer(self.harness(), "Only settings").ok)
+        self.team.planner.append(PLAN)
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        self.assertTrue(flow.approve_plan(self.harness()).ok)
+        self.team.implementer += [
+            edit((THEME, "val dark = false\n")),
+            edit((THEME, "val dark = true\n")),
+            edit((THEME, "val dark = true // settings\n")),
+        ]
+        self.team.qa += [QA_FAIL, QA_PASS, QA_PASS]
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        self.assertTrue(flow.request_change(self.harness(), "Also label the switch").ok)
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        h = self.finish()
+        items = scenario.load_problems(h.paths.dir)
+        kinds = [i["kind"] for i in items]
+        self.assertEqual(kinds, ["review_failed", "change_requested", "task_end"])
+        failed = items[0]
+        self.assertEqual((failed["category"], failed["role"]), ("agent", "implementer"))
+        self.assertEqual(failed["provider"], "agy")
+        self.assertEqual(failed["detail"], f"[major] {THEME}: Nothing reads the flag")
+        self.assertEqual(failed["reviewer"], "codex")
+        self.assertEqual(items[1]["detail"], "Also label the switch")
+        self.assertEqual(items[-1]["outcome"], scenario.DONE_WITH_REWORK)
+        self.assertEqual(items[-1]["why"], "1 failed reviews, 1 change requests")
+        text = (scenario.scenarios_dir(h.paths.dir) / "001-dark-mode.md").read_text()
+        for part in (
+            "## Questions and answers",
+            "Which screens need dark mode?",
+            "Only settings",
+            "## Plan (version 1)",
+            "AC1. The switch changes the theme",
+            "## Review",
+            "Round 1: FAIL",
+            "Round 3: PASS",
+            "## Problems",
+            "## Timeline",
+        ):
+            self.assertIn(part, text)
+        summary = scenario.summary(items)
+        self.assertEqual(summary["by_agent"], {"implementer on agy": 1})
+
+    def test_a_cancelled_task_records_why_it_stopped(self) -> None:
+        self.start()
+        h = self.harness()
+        h.block(h.store.require_active(), "no provider could run")
+        self.assertTrue(flow.cancel(self.harness()).ok)
+        items = scenario.load_problems(self.harness().paths.dir)
+        self.assertEqual(items[0]["kind"], "stopped")
+        self.assertEqual(items[0]["category"], "provider")
+        self.assertEqual(items[-1]["outcome"], scenario.STOPPED)
+
+    def test_a_broken_scenario_never_blocks_the_task(self) -> None:
+        self.start()
+        self.team.implementer.append(edit(("README.md", "# My app\n")))
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        with mock.patch.object(scenario, "record", side_effect=OSError("disk full")):
+            h = self.finish()
+        self.assertEqual(h.store.finished()[0].state, State.CLOSED)
+
+    def test_the_commands_list_and_show_scenarios(self) -> None:
+        self.start()
+        self.team.implementer.append(edit(("README.md", "# My app\n")))
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out), mock.patch.object(Path, "cwd", return_value=self.root):
+            self.assertEqual(cli.main(["scenarios", "001"]), 0)  # the active task, live
+        self.assertIn("Outcome: **in progress", out.getvalue())
+        self.finish()
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out), mock.patch.object(Path, "cwd", return_value=self.root):
+            self.assertEqual(cli.main(["scenarios"]), 0)
+            self.assertEqual(cli.main(["scenarios", "001"]), 0)
+            self.assertEqual(cli.main(["problems"]), 0)
+            self.assertEqual(cli.main(["scenarios", "999"]), 1)
+        text = out.getvalue()
+        self.assertIn("001-dark-mode", text)
+        self.assertIn("done first time", text)
+        self.assertIn("# Problems", text)
+        self.assertIn("No scenario for 999", text)

@@ -61,3 +61,5 @@ Rules:
   only if they agree: `mobile-harness rules add "<rule>"`.
 - To review someone's pull request: `mobile-harness task new "<title>" --type review --pr <n>`.
 - Questions that change nothing: answer directly, reading the code you need.
+- How a task went, or what keeps going wrong: `mobile-harness scenarios [<task>]` and
+  `mobile-harness problems`. Summarize them; do not paste them.
