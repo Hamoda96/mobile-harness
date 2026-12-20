@@ -959,7 +959,7 @@ def check_step(h: Harness) -> StepResult:
         react_native = rn_checks.check(h.root, ctx, h.cfg, timeout_s=timeout)
         if react_native is not None:
             builds.append(("React Native", react_native))
-    findings = run_all(h.root, base, tree)
+    findings = run_all(h.root, base, tree, cfg=h.cfg)
     if ctx is not None:
         if "android" in platforms:
             findings += android_checks.strings_parity(ctx)

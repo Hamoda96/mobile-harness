@@ -120,7 +120,7 @@ flowchart LR
 | React Native / Expo | ✅ | ✅ `tsc` on the code a change reaches, ESLint on new lines, Prettier, `jest --findRelatedTests`, native builds when `android/` or `ios/` change, Expo prebuild rule, JSON translations, device tests and smoke launch | **v0.3** |
 
 The diff detectors (test tampering, secrets, store impact, data migrations, stack lock,
-translations, hardcoded text, RTL) already read every platform's files.
+translations, hardcoded text, RTL, architecture layers) already read every platform's files.
 
 ## Quickstart
 

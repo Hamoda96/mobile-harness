@@ -26,6 +26,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - The default `efficiency.mode` in the README matches the code (`balanced`).
 
 ### Added
+- Architecture gate: a new import that crosses a layer the wrong way fails the gates for
+  zero tokens. A screen or ViewModel may not import a network or storage library
+  (Retrofit, Room, Alamofire, `dio`, `axios` and others) and a domain file may not import
+  the UI or the platform (`android.*`, SwiftUI, `package:flutter`, `react-native`). Only
+  lines the change adds are read, so existing code is the baseline. Critical when you
+  picked an architecture profile for that platform, a warning otherwise.
 - Scenarios: when a task ends, `.mobile-harness/scenarios/<task>.md` tells what happened,
   from your request to the outcome: questions and answers, the approved plan, every agent
   run with its CLI, model, result and tokens, checks, reviews, problems and a timeline.

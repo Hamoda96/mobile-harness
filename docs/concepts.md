@@ -119,7 +119,11 @@ An agent saying "all tests pass" counts for nothing; only receipts do.
 - the build checks of the platform (on Android: compile, lint and impacted unit tests),
 - the **detectors**, which read the diff: test tampering, store impact, data migrations,
   the stack lock (a second library for the same job), secrets, hardcoded UI text, design
-  system colours, right-to-left layout, and missing translations.
+  system colours, right-to-left layout, and missing translations,
+- the **architecture gate**: a new import that crosses a layer the wrong way, such as a
+  ViewModel that calls Retrofit or a domain file that imports SwiftUI. It is critical when
+  you picked an architecture profile and a warning otherwise. See
+  [Architecture profiles](architecture-profiles.md#the-architecture-gate).
 
 A **critical** finding fails the gate. The Implementer gets the problems and fixes them,
 up to three times. You can also **waive** a finding, with a reason that is kept.

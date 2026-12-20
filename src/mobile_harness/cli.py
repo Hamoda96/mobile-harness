@@ -1763,7 +1763,7 @@ def cmd_check(args: argparse.Namespace) -> int:
             result = android_checks.run_checks(h.root, plan)
             lines.append(result.summary())
             ok = result.status in ("PASS", "SKIPPED")
-    findings = run_all(h.root, base, tree)
+    findings = run_all(h.root, base, tree, cfg=h.cfg)
     if "android" in h.platforms():
         findings += android_checks.strings_parity(build_context(h.root, base, tree))
     from .core.report import findings_text
