@@ -111,6 +111,27 @@ To see exactly what the agents are told:
 mobile-harness architecture
 ```
 
+## The architecture gate
+
+Rules in a prompt can be ignored, so the most common mistakes are also checked on the
+diff, for zero tokens, every time the gates run:
+
+| Layer | What it may not import, in lines the change adds |
+|---|---|
+| Screens and ViewModels (files in a `ui`, `presentation`, `screens`, `views`, `widgets`, `pages` or `components` folder, or named `*ViewModel`, `*Screen`, `*View`, `*Activity`, `*Fragment`, `*ViewController`, `*Page`, `*Widget`) | Network and storage libraries: Retrofit, OkHttp, Ktor client, Room, DataStore, SQLDelight, Apollo, Realm, Firestore; Alamofire, Core Data, GRDB, `URLSession.shared`; `http`, `dio`, `sqflite`, `drift`, `hive`, `shared_preferences`, `isar`; `axios`, AsyncStorage, SQLite, MMKV, Apollo Client |
+| Domain (files in a `domain` or `usecase` folder) | The UI and the platform: `android.*`, `androidx.*` (but `androidx.annotation`), the app's own `ui` and `presentation` packages; SwiftUI and UIKit; `package:flutter`; `react`, `react-native` and `expo-*` |
+
+Only new lines are read, so code that already breaks a rule does not fail the gate:
+the existing code is the baseline. Test files are skipped.
+
+A finding is **critical** (the gate fails and the Implementer fixes it) when you picked a
+profile for that platform, and a **warning** (QA and the reviewer see it) when the
+project follows its own pattern. When a line is right anyway, waive it with a reason:
+
+```bash
+mobile-harness task waive architecture:app/src/main/java/app/ui/OrderViewModel.kt:12 --reason "..."
+```
+
 ## The project understanding file
 
 `mobile-harness scan` writes `.mobile-harness/understanding.md`, the summary every agent

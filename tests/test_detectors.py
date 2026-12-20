@@ -88,6 +88,21 @@ class DetectorTests(TempHomeTestCase):
     def test_no_changes_no_findings(self) -> None:
         self.assertEqual(self.findings(), [])
 
+    def test_architecture_gate_runs_with_the_config(self) -> None:
+        self.write(
+            "app/src/main/java/app/ui/OrderViewModel.kt",
+            "package app.ui\nimport retrofit2.Retrofit\nclass OrderViewModel\n",
+        )
+        head = snapshot.write_tree(self.root)
+        found = [f for f in run_all(self.root, self.base, head) if f.detector == "architecture"]
+        self.assertEqual([(f.severity, f.line) for f in found], [(Severity.WARNING, 2)])
+        strict = run_all(self.root, self.base, head, cfg={"architecture": {"android": "mvvm-udf"}})
+        self.assertIn(
+            Severity.CRITICAL, [f.severity for f in strict if f.detector == "architecture"]
+        )
+        off = run_all(self.root, self.base, head, disabled=("architecture",))
+        self.assertFalse([f for f in off if f.detector == "architecture"])
+
     def test_weakened_test_is_critical(self) -> None:
         self.write(
             "app/src/test/java/app/OrderTest.kt",
@@ -207,3 +222,128 @@ class DetectorTests(TempHomeTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ArchitectureGateTests(unittest.TestCase):
+    """The layer rules read only the lines a change adds."""
+
+    def findings(self, path: str, *lines: str, picks: dict | None = None, status: str = "M"):
+        from pathlib import Path
+
+        from mobile_harness.detectors import layers
+        from mobile_harness.detectors.base import DiffContext, FileChange
+
+        change = FileChange(status, path, added=[(i + 1, t) for i, t in enumerate(lines)])
+        return layers.detect(DiffContext(Path("."), "a", "b", [change]), picks)
+
+    def test_viewmodel_importing_retrofit_is_flagged(self) -> None:
+        found = self.findings(
+            "app/src/main/java/app/order/OrderViewModel.kt",
+            "import kotlinx.coroutines.flow.Flow",
+            "import retrofit2.http.GET",
+        )
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0].detector, "architecture")
+        self.assertEqual(found[0].severity, Severity.WARNING)
+        self.assertEqual(found[0].line, 2)
+        self.assertIn("(retrofit2)", found[0].message)
+        self.assertIn("repository", found[0].hint)
+
+    def test_a_chosen_profile_makes_it_critical(self) -> None:
+        line = "import androidx.room.Dao"
+        path = "app/src/main/java/app/ui/order/OrderScreen.kt"
+        self.assertEqual(
+            self.findings(path, line, picks={"android": "mvvm-udf"})[0].severity, Severity.CRITICAL
+        )
+        # "existing" means no profile: the rule only warns.
+        self.assertEqual(
+            self.findings(path, line, picks={"android": "existing"})[0].severity,
+            Severity.WARNING,
+        )
+        # A profile for another platform does not make Kotlin strict.
+        self.assertEqual(
+            self.findings(path, line, picks={"ios": "mvvm"})[0].severity, Severity.WARNING
+        )
+
+    def test_viewmodel_using_a_repository_passes(self) -> None:
+        self.assertEqual(
+            self.findings(
+                "app/src/main/java/app/order/OrderViewModel.kt",
+                "import app.data.OrderRepository",
+                "import androidx.lifecycle.ViewModel",
+            ),
+            [],
+        )
+
+    def test_domain_importing_android_or_ui_is_flagged(self) -> None:
+        found = self.findings(
+            "shared/src/commonMain/kotlin/app/domain/GetOrders.kt",
+            "import android.content.Context",
+            "import app.ui.theme.Colors",
+            "import androidx.annotation.VisibleForTesting",
+            "import kotlinx.coroutines.flow.Flow",
+        )
+        self.assertEqual([f.line for f in found], [1, 2])
+
+    def test_data_layer_and_tests_are_not_checked(self) -> None:
+        self.assertEqual(
+            self.findings("app/src/main/java/app/data/OrderApi.kt", "import retrofit2.http.GET"),
+            [],
+        )
+        self.assertEqual(
+            self.findings(
+                "app/src/test/java/app/ui/OrderScreenTest.kt", "import okhttp3.mockwebserver.X"
+            ),
+            [],
+        )
+        self.assertEqual(
+            self.findings("app/src/main/java/app/ui/Old.kt", "import retrofit2.X", status="D"),
+            [],
+        )
+
+    def test_swift_rules(self) -> None:
+        self.assertEqual(len(self.findings("App/Orders/OrdersView.swift", "import Alamofire")), 1)
+        self.assertEqual(
+            len(self.findings("App/Orders/OrdersView.swift", "  URLSession.shared.data(for: r)")),
+            1,
+        )
+        self.assertEqual(len(self.findings("App/Domain/Order.swift", "import SwiftUI")), 1)
+        self.assertEqual(self.findings("App/Domain/Order.swift", "import Foundation"), [])
+
+    def test_flutter_rules(self) -> None:
+        self.assertEqual(
+            len(
+                self.findings(
+                    "lib/features/order/presentation/order_page.dart",
+                    "import 'package:dio/dio.dart';",
+                )
+            ),
+            1,
+        )
+        self.assertEqual(
+            len(
+                self.findings(
+                    "lib/features/order/domain/order.dart",
+                    "import 'package:flutter/material.dart';",
+                )
+            ),
+            1,
+        )
+        self.assertEqual(
+            self.findings(
+                "lib/features/order/domain/order.dart", "import 'package:equatable/equatable.dart';"
+            ),
+            [],
+        )
+
+    def test_react_native_rules(self) -> None:
+        self.assertEqual(
+            len(self.findings("src/screens/Orders.tsx", "import axios from 'axios';")), 1
+        )
+        self.assertEqual(
+            len(self.findings("src/domain/order.ts", "import { useState } from 'react';")), 1
+        )
+        self.assertEqual(
+            self.findings("src/screens/Orders.tsx", "import { useOrders } from '../data/orders';"),
+            [],
+        )
