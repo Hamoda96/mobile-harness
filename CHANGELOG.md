@@ -26,6 +26,13 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - The default `efficiency.mode` in the README matches the code (`balanced`).
 
 ### Added
+- Lessons: when a task closes, a problem seen in two of the last 20 tasks (a gate that
+  failed for the same reason, plans that missed acceptance criteria, failed reviews,
+  changes asked for after review) comes back as one suggested project rule. The Lead asks
+  you; `mobile-harness lessons add <key>` saves it with its evidence, the date and a review
+  date 90 days later. `mobile-harness lessons` lists suggestions, advice, and each saved
+  lesson's effect (tasks since, and whether its problem came back); `mobile-harness
+  lessons keep <key>` keeps a rule whose review is due.
 - Step-up routing: when a fix fails the checks again or QA fails the change, the
   Implementer's next try uses the next stronger model on the provider's ladder that the
   allowed list has (Claude Code: haiku, sonnet, opus, fable), or more effort when there is

@@ -1337,6 +1337,17 @@ def cmd_problems(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_lessons(args: argparse.Namespace) -> int:
+    """Problems that keep coming back, as rules for the agents; and the saved ones."""
+    h = flow.Harness.open()
+    if args.lessons_action == "add":
+        return _print(flow.add_lesson(h, args.key))
+    if args.lessons_action == "keep":
+        return _print(flow.keep_lesson(h, args.key))
+    print(flow.lessons_report(h))
+    return EXIT_OK
+
+
 def cmd_eval(args: argparse.Namespace) -> int:
     """Golden tasks on small fixture apps: the checks' catch rate, and the team's numbers."""
     from datetime import datetime
@@ -2276,6 +2287,12 @@ def build_parser() -> argparse.ArgumentParser:
     problems_cmd.add_argument("--last", type=int, default=0, help="list the last N problems")
     problems_cmd.add_argument("--json", action="store_true")
     problems_cmd.set_defaults(func=cmd_problems)
+    lessons_cmd = sub.add_parser(
+        "lessons", help="problems that keep coming back, as rules for the agents (with your OK)"
+    )
+    lessons_cmd.add_argument("lessons_action", nargs="?", choices=["add", "keep"], default=None)
+    lessons_cmd.add_argument("key", nargs="?", default="", help="the lesson, as listed")
+    lessons_cmd.set_defaults(func=cmd_lessons)
     eval_cmd = sub.add_parser(
         "eval", help="golden tasks on fixture apps (from a clone of the mobile-harness repo)"
     )

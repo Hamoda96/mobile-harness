@@ -16,6 +16,7 @@ import sys
 import time
 import traceback
 from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -49,7 +50,7 @@ from ..providers.schemas import ROLE_SCHEMAS
 from ..redact import redact
 from ..rules.generator import render
 from ..sources import short_list
-from . import device_session, evidence, metrics, report, scenario, snapshot
+from . import device_session, evidence, lessons, metrics, report, scenario, snapshot
 from .ledger import Ledger
 from .locks import LockBusy, file_lock, pid_alive
 from .tasks import (
@@ -2305,7 +2306,12 @@ def close(
         )
         task.record_decision("commit", message=commit_message)
     h.move(task, State.CLOSED, tree=None)
-    return StepResult(True, f"Closed task {task.id}.{committed}", str(task.state))
+    try:
+        note = lessons.close_note(scenario.load_problems(h.paths.dir), _rules_text(h))
+    except Exception as exc:  # a lesson must never stop a close
+        h.log.event("error", where="lessons", error=str(exc)[:300])
+        note = ""
+    return StepResult(True, f"Closed task {task.id}.{committed}{note}", str(task.state))
 
 
 def rollback(h: Harness, *, dry_run: bool = False) -> StepResult:
@@ -2392,6 +2398,38 @@ def push(h: Harness, *, on_my_responsibility: bool = False) -> StepResult:
     if task is not None and task.state in TERMINAL:
         h.store.remove(task)  # the change lives in Git now; history.md keeps the summary
     return StepResult(True, f"Pushed {branch} to origin.")
+
+
+def _rules_text(h: Harness) -> str:
+    return h.paths.rules.read_text(encoding="utf-8") if h.paths.rules.exists() else ""
+
+
+def lessons_report(h: Harness) -> str:
+    items = scenario.load_problems(h.paths.dir)
+    return lessons.report(items, _rules_text(h), datetime.now(UTC).date())
+
+
+def add_lesson(h: Harness, key: str) -> StepResult:
+    """Save a suggested lesson as a project rule, with the date to review it."""
+    found = lessons.suggest(scenario.load_problems(h.paths.dir), _rules_text(h))
+    match = next((s for s in found if s.key == key and s.rule), None)
+    if match is None:
+        keys = ", ".join(s.key for s in found if s.rule) or "none now"
+        return StepResult(False, f"No suggested lesson is called {key!r}. Suggested: {keys}.")
+    result = add_rule(h, lessons.rule_line(match, datetime.now(UTC).date()))
+    if result.ok:
+        h.log.event("lesson_added", key=key, tasks=match.tasks)
+    return result
+
+
+def keep_lesson(h: Harness, key: str) -> StepResult:
+    """The user says a saved lesson is still true: review it again in 90 days."""
+    updated = lessons.kept(_rules_text(h), key, datetime.now(UTC).date())
+    if updated is None:
+        return StepResult(False, f"No saved lesson is called {key!r}.")
+    h.paths.rules.write_text(updated, encoding="utf-8")
+    h.log.event("lesson_kept", key=key)
+    return StepResult(True, f"Kept the {key} lesson. It comes up for review again in 90 days.")
 
 
 def add_rule(h: Harness, text: str) -> StepResult:

@@ -59,7 +59,10 @@ Rules:
 - Commit, push, waive, roll back or raise the budget only when the user asked for it in this
   conversation. The guard asks them to confirm.
 - After a task where the user corrected the team, propose one short project rule. Save it
-  only if they agree: `mobile-harness rules add "<rule>"`.
+  only if they agree: `mobile-harness rules add "<rule>"`. When `task close` says a
+  problem keeps coming back, suggest that rule the same way; if they agree:
+  `mobile-harness lessons add <key>`. `mobile-harness lessons` also lists saved rules due
+  for review: ask the user whether each is still true.
 - To review someone's pull request: `mobile-harness task new "<title>" --type review --pr <n>`.
 - Questions that change nothing: answer directly, reading the code you need.
 - How a task went, or what keeps going wrong: `mobile-harness scenarios [<task>]` and
