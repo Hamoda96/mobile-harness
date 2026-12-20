@@ -1473,3 +1473,208 @@ class RouterTests(FlowTestCase):
                 "router.ladder.codex must be a list of model names, weakest first",
             ],
         )
+
+
+class LessonTests(FlowTestCase):
+    """A problem that comes back in two tasks becomes a suggested rule; you decide."""
+
+    def secret_task(self) -> None:
+        self.start()
+        self.team.implementer += [
+            edit(("config.txt", f"key={FAKE_KEY}\n")),
+            edit(("config.txt", "key=from-local-config\n")),
+        ]
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        h = self.harness()
+        flow.tested(h, "user")
+        closed = flow.close(h)
+        self.assertTrue(closed.ok, closed.message)
+        self.last_close = closed.message
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "--allow-empty", "-m", "task")
+
+    def test_a_problem_in_two_tasks_is_suggested_then_saved_with_dates(self) -> None:
+        self.secret_task()
+        self.assertNotIn("keeps coming back", self.last_close, "one task is not a pattern")
+        self.secret_task()
+        self.assertIn("A problem keeps coming back (secrets, in 2 tasks)", self.last_close)
+        self.assertIn("`mobile-harness lessons add secrets`", self.last_close)
+        report = flow.lessons_report(self.harness())
+        self.assertIn("- secrets: Never write keys", report)
+        self.assertIn("seen in 2 tasks: 001-dark-mode, 002-dark-mode", report)
+
+        self.assertFalse(flow.add_lesson(self.harness(), "rtl").ok)
+        saved = flow.add_lesson(self.harness(), "secrets")
+        self.assertTrue(saved.ok, saved.message)
+        rules = self.harness().paths.rules.read_text(encoding="utf-8")
+        self.assertRegex(
+            rules,
+            r"- Never write keys.*_\(lesson secrets: seen in 2 tasks; added \d{4}-\d\d-\d\d; "
+            r"review \d{4}-\d\d-\d\d\)_",
+        )
+        self.assertIn("Never write keys", self.harness().project_rules("implementer"))
+        report = flow.lessons_report(self.harness())
+        self.assertNotIn("Suggested rules", report, "a saved lesson is not suggested again")
+        self.assertIn("- secrets: added", report)
+        self.assertIn("0 tasks since, has not come back", report)
+
+    def test_keep_moves_the_review_date(self) -> None:
+        from datetime import date
+
+        from mobile_harness.core import lessons
+
+        h = self.harness()
+        h.paths.rules.write_text(
+            "# Project rules\n\n- Use start and end. _(lesson rtl: seen in 2 tasks; "
+            "added 2026-01-01; review 2026-04-01)_\n",
+            encoding="utf-8",
+        )
+        report = lessons.report([], h.paths.rules.read_text(), date(2026, 5, 1))
+        self.assertIn("REVIEW DUE", report)
+        self.assertIn("lessons keep <key>", report)
+        self.assertFalse(flow.keep_lesson(h, "secrets").ok)
+        self.assertTrue(flow.keep_lesson(h, "rtl").ok)
+        kept = lessons.saved(h.paths.rules.read_text())[0]
+        self.assertGreater(kept.review, "2026-04-01")
+        self.assertEqual(kept.added, "2026-01-01")
+
+
+class LessonUnitTests(TempHomeTestCase):
+    def items(self) -> list[dict[str, Any]]:
+        def end(task: str, at: str) -> dict[str, Any]:
+            return {"task": task, "at": at, "kind": "task_end"}
+
+        return [
+            {"task": "001", "kind": "checks_failed", "detail": "[i18n] a.kt:3: text [compile] x"},
+            end("001", "2026-01-01T10:00:00"),
+            {"task": "002", "kind": "checks_failed", "detail": "[i18n] b.kt:9: text"},
+            {"task": "002", "kind": "plan_gaps", "detail": "AC2 is not covered"},
+            {"task": "002", "kind": "agent_run_failed", "provider": "codex"},
+            {"task": "002", "kind": "agent_run_failed", "provider": "codex"},
+            end("002", "2026-01-02T10:00:00"),
+            {"task": "003", "kind": "plan_gaps", "detail": "AC1 is not covered"},
+            {"task": "003", "kind": "agent_run_failed", "provider": "codex"},
+            {"task": "003", "kind": "build_environment", "detail": "no JDK"},
+            end("003", "2026-01-03T10:00:00"),
+            {"task": "004", "kind": "checks_failed", "detail": "[i18n] open task: not counted"},
+        ]
+
+    def test_suggestions_rules_first_then_advice(self) -> None:
+        from mobile_harness.core import lessons
+
+        found = lessons.suggest(self.items())
+        self.assertEqual([s.key for s in found], ["i18n", "plans", "cli-codex"])
+        self.assertEqual(found[0].tasks, ["001", "002"], "the open task is left out")
+        self.assertTrue(found[1].rule.startswith("Give every acceptance criterion"))
+        self.assertEqual(found[2].rule, "")
+        self.assertIn("codex failed 3 times in 2 tasks", found[2].advice)
+        # compile was seen once; build_environment once: not a pattern
+        self.assertEqual(lessons.suggest(self.items(), recent=1), [])
+
+    def test_a_rule_already_written_by_hand_is_not_suggested(self) -> None:
+        from mobile_harness.core import lessons
+
+        text = "- " + lessons.GATE_RULES["i18n"] + "\n"
+        self.assertNotIn("i18n", [s.key for s in lessons.suggest(self.items(), text)])
+
+    def test_effect_counts_tasks_since_and_where_it_came_back(self) -> None:
+        from mobile_harness.core import lessons
+
+        text = "- x _(lesson i18n: seen in 2 tasks; added 2026-01-01; review 2026-04-01)_\n"
+        [saved] = lessons.with_effect(lessons.saved(text), self.items())
+        self.assertEqual((saved.since, saved.back_in), (2, ["002"]))
+
+
+class LeadSpendTests(FlowTestCase):
+    """The Lead's own Claude Code session is counted from its transcripts."""
+
+    @staticmethod
+    def reply(at: str, msg: str, tokens: int, session: str = "lead-1") -> str:
+        return json.dumps(
+            {
+                "type": "assistant",
+                "timestamp": at,
+                "sessionId": session,
+                "requestId": f"req-{msg}",
+                "message": {
+                    "id": msg,
+                    "usage": {
+                        "input_tokens": tokens,
+                        "output_tokens": 10,
+                        "cache_read_input_tokens": 5000,
+                        "cache_creation_input_tokens": 100,
+                    },
+                },
+            }
+        )
+
+    def test_usage_counts_each_reply_once_inside_the_window(self) -> None:
+        from mobile_harness.core import lead_usage
+
+        folder = self.tmp / "claude" / "projects" / lead_usage.project_folder_name(self.root)
+        folder.mkdir(parents=True)
+        (folder / "lead-1.jsonl").write_text(
+            "\n".join(
+                [
+                    self.reply("2026-01-01T09:00:00Z", "early", 999),  # before the task
+                    self.reply("2026-01-01T10:00:00.500Z", "a", 1000),
+                    self.reply("2026-01-01T10:00:00.500Z", "a", 1000),  # same reply, 2nd block
+                    self.reply("2026-01-01T10:05:00Z", "b", 2000),
+                    json.dumps({"type": "user", "timestamp": "2026-01-01T10:01:00Z"}),
+                    "not json {",
+                    self.reply("2026-01-01T12:00:00Z", "late", 999),  # after the task
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        (folder / "team-1.jsonl").write_text(
+            self.reply("2026-01-01T10:02:00Z", "t", 50000, session="team-1") + "\n",
+            encoding="utf-8",
+        )
+        files = lead_usage.transcripts(self.root, [self.tmp / "claude"])
+        self.assertEqual(len(files), 2)
+        usage = lead_usage.usage_between(
+            files, "2026-01-01T09:30:00+00:00", "2026-01-01T11:00:00+00:00", {"team-1"}
+        )
+        self.assertEqual((usage.input_tokens, usage.output_tokens), (3000, 20))
+        self.assertEqual((usage.cache_read_tokens, usage.cache_write_tokens), (10000, 200))
+        self.assertEqual(usage.billable_tokens, 3220)
+        self.assertEqual(
+            lead_usage.project_folder_name(Path("/Users/me/my.app")), "-Users-me-my-app"
+        )
+
+    def test_a_closed_task_records_the_leads_spend(self) -> None:
+        from datetime import UTC, datetime
+
+        from mobile_harness.core import lead_usage, metrics
+
+        home = self.tmp / "claude"
+        # The project as the harness found it (on macOS /var is really /private/var).
+        folder = home / "projects" / lead_usage.project_folder_name(self.harness().root)
+        folder.mkdir(parents=True)
+        self.start()
+        self.team.implementer.append(edit(("README.md", "# My app\n")))
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        now = datetime.now(UTC).isoformat()
+        (folder / "lead-1.jsonl").write_text(self.reply(now, "m1", 4000) + "\n", "utf-8")
+        # The team's own session (its id is in the ledger) is not the Lead's.
+        (folder / "agy-session.jsonl").write_text(
+            self.reply(now, "m2", 9000, session="agy-session") + "\n", "utf-8"
+        )
+        with mock.patch.object(lead_usage, "config_dirs", return_value=[home]):
+            h = self.harness()
+            flow.tested(h, "user")
+            self.assertTrue(flow.close(h).ok)
+        h = self.harness()
+        [row] = metrics.load(h.paths.metrics)
+        self.assertEqual(row["lead_tokens"], 4110)
+        self.assertIn("The Lead's own Claude Code session spent 4.1k more", metrics.text([row]))
+        text = (scenario.scenarios_dir(h.paths.dir) / "001-dark-mode.md").read_text()
+        self.assertIn("the Lead's Claude Code session: 4,110 tokens", text)
+
+    def test_another_lead_is_not_counted(self) -> None:
+        h = self.harness()
+        h.cfg.setdefault("lead", {})["provider"] = "codex"
+        self.start()
+        self.assertIsNone(h.lead_spend(h.store.require_active()))

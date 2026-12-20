@@ -173,6 +173,26 @@ tokens, from what the task already kept:
 Both stay after a push deletes the task folder, and secrets are masked in both. They are
 how you judge whether the team did what you wanted, and where the harness needs work.
 
+### Lessons
+
+A problem that comes back is a missing rule. When a task closes, the harness reads the
+last 20 finished tasks for the same problem in two of them or more: a gate that failed
+for the same reason (`[secrets]`, `[i18n]`, `[rtl]`, `[architecture]`, `[test]`...),
+plans that missed acceptance criteria, reviews that failed, or changes you asked for
+after review. Then the Lead suggests the one rule that prevents it, for example "Put
+every user-facing text in the string resources, in every supported language."
+
+Nothing is saved by itself. If you agree, `mobile-harness lessons add <key>` adds the
+rule to the project rules that every agent reads, with how many tasks it came from, the
+date and a review date 90 days later. `mobile-harness lessons` lists the suggestions,
+and for each saved lesson the tasks since it was added and whether its problem came back.
+When a review date passes, the Lead asks whether the rule is still true: `mobile-harness
+lessons keep <key>` keeps it for 90 more days, or you delete its line. A rule that is no
+longer true costs tokens on every run and misleads the team.
+
+Problems that a rule cannot fix (a CLI that keeps failing, a build environment, a review
+by the author's own vendor) are shown as advice, never saved as rules.
+
 ## Budgets, limits and fallback
 
 - Each task has a **token budget** by size. When it runs out the task stops and asks you.

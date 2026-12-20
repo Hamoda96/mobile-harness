@@ -211,6 +211,7 @@ def _strongest(decisions: list[Decision]) -> Decision:
 
 
 # Harness commands that only the user may decide, so the guard asks them first.
+RULE_CHANGES = {("config", "set"), ("rules", "add"), ("lessons", "add"), ("lessons", "keep")}
 HARNESS_ASK = {
     "push": "Pushing needs your approval.",
     "close": "Committing needs your approval.",
@@ -598,6 +599,7 @@ class Policy:
             "metrics",
             "scenarios",
             "problems",
+            "lessons",
             "eval",
             "map",
             "lsp",
@@ -630,7 +632,7 @@ class Policy:
                 "command",
                 raw,
             )
-        if (sub, action) in (("config", "set"), ("rules", "add")):
+        if (sub, action) in RULE_CHANGES:
             return _ask(
                 "Changing the project's settings or rules needs your approval.", "command", raw
             )

@@ -176,3 +176,12 @@ QA failed 2 times, checks failed 3 times, the work was sent back after it was re
 
 "Sent back" counts the times you asked for a change after the work was ready for review:
 the number that says most about quality. `--json` gives every field.
+
+The tokens column is the team's: every agent run the harness made. The Lead runs in your
+own session, which the harness does not run, so it is counted apart. With Claude Code as
+the Lead, the harness reads the token counts of this project's Claude Code sessions
+(`~/.claude/projects/<project>/*.jsonl`, and the folders of your Claude profiles) for the
+time the task was open, leaves out the team's own sessions, and saves the sum as
+`lead_tokens`. It reads only the counts and times, never the conversation. The total line
+then says what the Lead spent on top. Codex and Antigravity keep no such record, so a
+Lead there is not counted.

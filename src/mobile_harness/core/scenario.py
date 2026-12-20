@@ -352,7 +352,7 @@ def _check_lines(task: Task) -> list[str]:
     return lines
 
 
-def render(task: Task, folder: Path, runs: list[dict[str, Any]]) -> str:
+def render(task: Task, folder: Path, runs: list[dict[str, Any]], lead: Usage | None = None) -> str:
     """The scenario of one task, as Markdown."""
     result = outcome(task)
     total = _usage(runs)
@@ -364,7 +364,12 @@ def render(task: Task, folder: Path, runs: list[dict[str, Any]]) -> str:
         f"- Started {task.created_at[:16].replace('T', ' ')}, "
         f"last change {task.updated_at[:16].replace('T', ' ')} (UTC)",
         f"- Spend: {total.billable_tokens:,} tokens in {len(runs)} agent run(s)"
-        + (f", ${total.cost_usd:.2f}" if total.cost_usd else ""),
+        + (f", ${total.cost_usd:.2f}" if total.cost_usd else "")
+        + (
+            f"; the Lead's Claude Code session: {lead.billable_tokens:,} tokens"
+            if lead is not None and lead.billable_tokens
+            else ""
+        ),
     ]
     if task.verified_by:
         out.append(f"- Tested on a device by: {task.verified_by}")
@@ -411,11 +416,17 @@ def problems_file(project_dir: Path) -> Path:
     return project_dir / "problems.jsonl"
 
 
-def record(project_dir: Path, task: Task, folder: Path, runs: list[dict[str, Any]]) -> None:
+def record(
+    project_dir: Path,
+    task: Task,
+    folder: Path,
+    runs: list[dict[str, Any]],
+    lead: Usage | None = None,
+) -> None:
     """Write the finished task's scenario and append its problems."""
     target = scenarios_dir(project_dir)
     target.mkdir(parents=True, exist_ok=True)
-    (target / f"{task.id}.md").write_text(render(task, folder, runs), encoding="utf-8")
+    (target / f"{task.id}.md").write_text(render(task, folder, runs, lead), encoding="utf-8")
     found = problems(task, folder, runs)
     result = outcome(task)
     summary_line = {
@@ -428,6 +439,7 @@ def record(project_dir: Path, task: Task, folder: Path, runs: list[dict[str, Any
         "type": str(task.type),
         "size": str(task.size),
         "tokens": _usage(runs).billable_tokens,
+        "lead_tokens": lead.billable_tokens if lead is not None else None,
     }
     with problems_file(project_dir).open("a", encoding="utf-8") as handle:
         for item in [*found, summary_line]:

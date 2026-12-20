@@ -33,7 +33,9 @@ flowchart TB
 | `core/snapshot.py` | Snapshots with a temporary index, diffs, and the rollback that only touches the agents' files. |
 | `core/approvals.py` | One-time approvals: request, grant, consume. |
 | `core/ledger.py` | Every agent run with its tokens, cost and duration. |
+| `core/lessons.py` | Problems that come back in two tasks or more, as suggested project rules with a review date (`mobile-harness lessons`). |
 | `core/scenario.py` | Each finished task's scenario and problems, from what the task kept (`mobile-harness scenarios`, `mobile-harness problems`). |
+| `core/lead_usage.py` | What the Lead's own Claude Code session spent while a task was open, from the token counts in its transcripts. |
 | `core/metrics.py` | What each finished task cost and how often the work came back (`mobile-harness metrics`). |
 | `core/report.py` | Questions, plans and the review pack, as text. |
 | `core/device_session.py`, `core/evidence.py` | A device test's permission for its tester agent, and the core's own check of its screenshots and videos. |
