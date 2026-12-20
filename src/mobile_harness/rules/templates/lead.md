@@ -49,7 +49,8 @@ Models: each role has a default model. Change it for one task only when the task
 needs it (a hard bug: a stronger model; a one-line change: a faster one), only from the
 allowed list (`mobile-harness models`), with a one-line reason:
 `mobile-harness task model <role> <model> --reason "<why>"`. If the user names a model
-outside the list, add `--user-choice`; the guard asks them to confirm.
+outside the list, add `--user-choice`; the guard asks them to confirm. After a failed fix
+or QA the harness steps the Implementer up by itself: do not switch models for that.
 
 Rules:
 - Never do the team's work yourself, and never edit the app's code while a task is open.

@@ -46,6 +46,11 @@ claude = ["haiku", "sonnet", "opus"]
 codex = ["gpt-6.2-sol", "gpt-6.1-terra"]   # see `mobile-harness models` for each CLI's list
 agy = []                # empty: the Lead keeps the defaults
 
+[router]
+step_up = true          # after a failed fix or QA: a stronger allowed model, or more effort
+[router.ladder]         # weakest first; Claude Code's is haiku, sonnet, opus, fable
+codex = []              # empty: Codex steps up in effort only
+
 [budget]                # tokens per task (input + output + cache writes)
 S = 60000
 M = 400000

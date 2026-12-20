@@ -19,6 +19,14 @@ DEVICE_STATUS = {
 }
 
 
+def model_choice(d: dict[str, Any]) -> str:
+    """'implementer claude opus, high effort' from a model decision or a task.models entry."""
+    text = f"{d.get('role', '')} {d.get('provider')} {d.get('model') or 'default'}".strip()
+    if d.get("effort") and d.get("effort") != "default":
+        text += f", {d['effort']} effort"
+    return text
+
+
 def questions(task: Task, data: dict[str, Any], max_rounds: int) -> str:
     lines = [
         f"Task {task.id}: the Planner has questions (round "
@@ -226,13 +234,11 @@ def review_pack(
         lines.append(f"QA ({qa.get('provider', '?')}): {qa['status']}{fresh}.{same}")
     elif checks and checks["tree"] != current_tree:
         changed_after = True
-    chosen = [d for d in task.decisions if d["what"] == "model" and d.get("model") != "default"]
+    chosen = [d for d in task.decisions if d["what"] == "model" and d.get("provider")]
     if chosen:
         lines.append(
             "Models chosen for this task: "
-            + "; ".join(
-                f"{d['role']} {d['provider']} {d['model']} ({d['reason']})" for d in chosen[-3:]
-            )
+            + "; ".join(f"{model_choice(d)} ({d['reason']})" for d in chosen[-3:])
         )
     if qa_data:
         criteria = {a["id"]: a for a in qa_data.get("acceptance", [])}
