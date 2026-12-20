@@ -234,7 +234,8 @@ def switch(root: Path, data: dict):
                 "and picks Fast, Balanced, or Thorough."
             ),
             "fast": (
-                "Fast mode: single warm Implementer + zero-token checks for S & M (lowest tokens)."
+                "Fast mode: zero-token checks instead of QA on S & M while no risk is found "
+                "(lowest tokens). A risk always gets QA."
             ),
             "balanced": "Balanced mode: Zero-MCP sub-agents, delta resume & compact diffs.",
             "thorough": "Thorough mode: full diffs, full effort & cross-vendor QA.",

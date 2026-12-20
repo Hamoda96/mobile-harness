@@ -43,7 +43,15 @@ task at a time. A task has a **type** and a **size**:
 | M, L | Planner (questions and plan), your approval, Implementer, gates, QA, review report |
 
 A small task grows to M on its own when a change hits a risk, for example a new
-permission, a database change or a dependency. The task then needs QA before review.
+permission, a database change or a dependency, or when it touches more than six files.
+The task then needs QA before review.
+
+The size you or the Lead give a task is a guess, so the harness checks it against what
+the change really did. Two rules hold in every efficiency mode:
+
+- A medium or large task always stops with a plan for you to approve.
+- A risk always gets QA. In `fast` mode the zero-token gates may stand in for QA on a
+  small or medium task, but only while no risk was found.
 
 ## States
 

@@ -17,7 +17,16 @@ from mobile_harness.config.schema import DEFAULT_PROJECT, deep_merge
 from mobile_harness.core import flow
 from mobile_harness.core.ledger import Usage
 from mobile_harness.core.locks import pid_alive
-from mobile_harness.core.tasks import Size, State, TaskError, TaskType
+from mobile_harness.core.tasks import (
+    Limits,
+    Size,
+    State,
+    Task,
+    TaskError,
+    TaskType,
+    check_transition,
+)
+from mobile_harness.detectors.base import Finding, Severity
 from mobile_harness.paths import ProjectPaths
 from mobile_harness.platforms import kmp
 from mobile_harness.platforms.android import checks as android_checks
@@ -1116,19 +1125,64 @@ class EfficiencyTests(FlowTestCase):
         self.assertTrue(flow.run_pipeline(self.harness()).ok)
         self.assertFalse(self.team.agent_calls[0].disable_mcp)
 
-    def test_fast_mode_skips_planner_and_qa_on_medium_tasks(self) -> None:
+    def fast_mode(self) -> None:
         h = self.harness()
         cfg = config.load_project(h.paths)
         cfg["efficiency"] = {"mode": "fast"}
         config.save_project(cfg, h.paths)
+
+    def test_fast_mode_keeps_the_plan_and_skips_qa_on_medium_tasks(self) -> None:
+        self.fast_mode()
         self.start(Size.M)
+        self.team.planner.append(PLAN)
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        # A medium task always stops for the user's approval, in every mode.
+        self.assertEqual(self.state(), State.PLAN_READY)
+        self.assertTrue(flow.approve_plan(self.harness()).ok)
         self.team.implementer.append(edit((THEME, "val dark = true\n")))
         result = flow.run_pipeline(self.harness())
         self.assertTrue(result.ok, result.message)
         self.assertEqual(self.state(), State.REVIEW_READY)
-        self.assertEqual(self.roles(), ["implementer"])
-        self.assertTrue(self.team.agent_calls[0].disable_mcp)
-        self.assertEqual(self.team.agent_calls[0].effort, "medium")
+        self.assertEqual(self.roles(), ["planner", "implementer"])
+        self.assertTrue(self.team.agent_calls[1].disable_mcp)
+        self.assertEqual(self.team.agent_calls[1].effort, "medium")
+
+    def test_a_risk_gets_qa_in_fast_mode(self) -> None:
+        self.fast_mode()
+        self.start(Size.S)
+        risk = Finding("stack", Severity.WARNING, THEME, "a second image library", escalate=True)
+        self.team.implementer.append(edit((THEME, "val dark = true\n")))
+        self.team.qa.append(QA_PASS)
+        with mock.patch.object(flow, "run_all", return_value=[risk]):
+            result = flow.run_pipeline(self.harness())
+        self.assertTrue(result.ok, result.message)
+        task = self.harness().store.require_active()
+        self.assertEqual(task.size, Size.M)
+        self.assertEqual(task.risks, ["stack: a second image library"])
+        self.assertEqual(self.roles(), ["implementer", "qa"])
+        self.assertEqual(task.state, State.REVIEW_READY)
+
+    def test_a_risk_blocks_the_shortcut_past_qa(self) -> None:
+        task = Task(id="t", title="t", request="r", type=TaskType.FEATURE, size=Size.M)
+        task.efficiency_mode = "fast"
+        task.state = State.CHECKING
+        task.add_receipt("checks", "tree", "PASS")
+        check_transition(task, State.REVIEW_READY, Limits(), tree="tree")
+        task.risks.append("store: a new permission")
+        with self.assertRaisesRegex(TaskError, "needs QA"):
+            check_transition(task, State.REVIEW_READY, Limits(), tree="tree")
+
+    def test_a_small_task_that_touches_many_files_grows_and_gets_qa(self) -> None:
+        self.start(Size.S)
+        many_files = tuple((f"f{i}.kt", f"val x{i} = {i}\n") for i in range(7))
+        self.team.implementer.append(edit(*many_files))
+        self.team.qa.append(QA_PASS)
+        result = flow.run_pipeline(self.harness())
+        self.assertTrue(result.ok, result.message)
+        task = self.harness().store.require_active()
+        self.assertEqual(task.size, Size.M)
+        self.assertEqual(self.roles(), ["implementer", "qa"])
+        self.assertIn("touched 7 files", task.risks[0])
 
     def test_auto_mode_picks_preset_from_task_and_escalates_wide_edits(self) -> None:
         self.assertEqual(
@@ -1156,13 +1210,16 @@ class EfficiencyTests(FlowTestCase):
         )
         self.assertTrue(res.ok, res.message)
         self.assertIn("mode auto -> fast", res.message)
+        self.team.planner.append(PLAN)
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        self.assertTrue(flow.approve_plan(self.harness()).ok)
         # If the Implementer unexpectedly edits > 6 files, auto-escalate to balanced so QA runs.
         many_files = tuple((f"f{i}.kt", f"val x{i} = {i}\n") for i in range(7))
         self.team.implementer.append(edit(*many_files))
         self.team.qa.append(QA_PASS)
         out = flow.run_pipeline(self.harness())
         self.assertTrue(out.ok, out.message)
-        self.assertEqual(self.roles(), ["implementer", "qa"])
+        self.assertEqual(self.roles(), ["planner", "implementer", "qa"])
         self.assertEqual(self.harness().store.require_active().efficiency_mode, "balanced")
 
     def test_planner_and_qa_receive_configured_user_language(self) -> None:
