@@ -148,6 +148,27 @@ asked, what changed, each acceptance criterion with its evidence (✓ verified,
 device. You test the change, or ask an agent to try it on a device and show you
 screenshots, then decide: close, commit, push, ask for a change, or roll back.
 
+## Scenarios and problems
+
+When a task ends, closed or cancelled, the harness writes down what happened, for no
+tokens, from what the task already kept:
+
+- **The scenario** (`.mobile-harness/scenarios/<task>.md`): what you asked, the
+  questions and your answers, the plan you approved, every agent run with its CLI, model,
+  result and tokens, each check and review, the problems, a timeline, and one outcome
+  line: *done first time*, *done after rework* (with what came back), or *stopped* (with
+  why). `mobile-harness scenarios` lists them; `mobile-harness scenarios <task>` shows one,
+  the open task included.
+- **The problems** (`.mobile-harness/problems.jsonl`, summed up in `PROBLEMS.md`): one
+  line per failed check, failed review, change you asked for after review, plan change,
+  stop, failed agent run, waiver or same-vendor review, each with the role, CLI and model
+  involved and where the fix belongs (`agent`, `intent`, `plan`, `provider`,
+  `environment`, `harness`, `process`, `accepted`). `mobile-harness problems` shows the
+  totals and the latest ones.
+
+Both stay after a push deletes the task folder, and secrets are masked in both. They are
+how you judge whether the team did what you wanted, and where the harness needs work.
+
 ## Budgets, limits and fallback
 
 - Each task has a **token budget** by size. When it runs out the task stops and asks you.

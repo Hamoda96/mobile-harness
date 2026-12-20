@@ -596,6 +596,8 @@ class Policy:
             "test-account",
             "flows",
             "metrics",
+            "scenarios",
+            "problems",
             "eval",
             "map",
             "lsp",

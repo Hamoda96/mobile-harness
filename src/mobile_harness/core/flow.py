@@ -49,7 +49,7 @@ from ..providers.schemas import ROLE_SCHEMAS
 from ..redact import redact
 from ..rules.generator import render
 from ..sources import short_list
-from . import device_session, evidence, metrics, report, snapshot
+from . import device_session, evidence, metrics, report, scenario, snapshot
 from .ledger import Ledger
 from .locks import LockBusy, file_lock, pid_alive
 from .tasks import (
@@ -264,9 +264,12 @@ class Harness:
         if target == State.REVIEW_READY:
             self.start_crash_capture(task)
         if target in TERMINAL:
-            metrics.record(
-                self.paths.metrics, metrics.task_metrics(task, self.ledger.runs(task.id))
-            )
+            runs = self.ledger.runs(task.id)
+            metrics.record(self.paths.metrics, metrics.task_metrics(task, runs))
+            try:  # the story of the task and its problems; never in the way of the move
+                scenario.record(self.paths.dir, task, self.folder(task), runs)
+            except Exception as exc:  # noqa: BLE001
+                self.log.event("error", task=task.id, error=f"scenario: {exc!r}")
 
     def off(self, component: str) -> bool:
         """True when an eval run turned this part of the team off for the active task."""
@@ -1126,8 +1129,10 @@ def qa_step(h: Harness) -> StepResult:
     ]
     if unsupported and verdict == "PASS":
         verdict = "CONCERNS"
-    round_number = task.counters["qa_rounds"] + 1
-    h.save_json(task, f"qa-{round_number}.json", data)
+    # One file per review, in order: a review after a change request is a new file, not
+    # a rewrite of the last one (the QA round counter only counts failed rounds).
+    review_number = sum(1 for r in task.receipts if r["kind"] == "qa") + 1
+    h.save_json(task, f"qa-{review_number}.json", data)
     h.save_json(task, "qa.json", data)
     task.add_receipt(
         "qa", tree, verdict, provider=outcome.provider, same_vendor=outcome.same_vendor_review

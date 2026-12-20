@@ -1280,6 +1280,63 @@ def cmd_metrics(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def cmd_scenarios(args: argparse.Namespace) -> int:
+    """Each task told as a story: what you asked, what the team did, and how it ended."""
+    from .core import scenario
+
+    h = flow.Harness.open()
+    if args.task:
+        wanted = args.task
+        saved = scenario.scenarios_dir(h.paths.dir)
+        match = sorted(saved.glob(f"{wanted}*.md")) if saved.is_dir() else []
+        active = h.store.active()
+        if active is not None and active.id.startswith(wanted):
+            print(scenario.render(active, h.folder(active), h.ledger.runs(active.id)), end="")
+            return EXIT_OK
+        if len(match) == 1:
+            print(match[0].read_text(encoding="utf-8"), end="")
+            return EXIT_OK
+        print(
+            f"More than one task starts with {wanted}: " + ", ".join(p.stem for p in match)
+            if match
+            else f"No scenario for {wanted}. `mobile-harness scenarios` lists them."
+        )
+        return EXIT_FAIL
+    ended = scenario.listed(h.paths.dir)
+    if args.last:
+        ended = ended[: args.last]
+    if args.json:
+        print(json.dumps(ended, indent=2, ensure_ascii=False))
+        return EXIT_OK
+    active = h.store.active()
+    if active is not None:
+        print(f"{active.id}  in progress ({active.state})")
+    for item in ended:
+        why = f": {item['why']}" if item.get("why") else ""
+        print(
+            f"{item['task']}  {str(item.get('at', ''))[:10]}  {item.get('type')} "
+            f"{item.get('size')}  {item.get('outcome')}{why}  ({item.get('tokens', 0):,} tokens)"
+        )
+    if active is None and not ended:
+        print("No tasks yet.")
+    else:
+        print("\nShow one: mobile-harness scenarios <task>")
+    return EXIT_OK
+
+
+def cmd_problems(args: argparse.Namespace) -> int:
+    """Problems across tasks: what failed, whose work came back, where the fix belongs."""
+    from .core import scenario
+
+    h = flow.Harness.open()
+    items = scenario.load_problems(h.paths.dir)
+    if args.json:
+        print(json.dumps({"summary": scenario.summary(items), "problems": items}, indent=2))
+    else:
+        print(scenario.summary_text(items, recent=args.last or 15), end="")
+    return EXIT_OK
+
+
 def cmd_eval(args: argparse.Namespace) -> int:
     """Golden tasks on small fixture apps: the checks' catch rate, and the team's numbers."""
     from datetime import datetime
@@ -2206,6 +2263,19 @@ def build_parser() -> argparse.ArgumentParser:
     metrics_cmd.add_argument("--last", type=int, default=0, help="only the last N tasks")
     metrics_cmd.add_argument("--json", action="store_true")
     metrics_cmd.set_defaults(func=cmd_metrics)
+    scenarios_cmd = sub.add_parser(
+        "scenarios", help="each task as a story: what you asked, what the team did, the outcome"
+    )
+    scenarios_cmd.add_argument("task", nargs="?", default="", help="a task id, or its start")
+    scenarios_cmd.add_argument("--last", type=int, default=0, help="only the last N tasks")
+    scenarios_cmd.add_argument("--json", action="store_true")
+    scenarios_cmd.set_defaults(func=cmd_scenarios)
+    problems_cmd = sub.add_parser(
+        "problems", help="what went wrong across tasks, to improve the harness and the team"
+    )
+    problems_cmd.add_argument("--last", type=int, default=0, help="list the last N problems")
+    problems_cmd.add_argument("--json", action="store_true")
+    problems_cmd.set_defaults(func=cmd_problems)
     eval_cmd = sub.add_parser(
         "eval", help="golden tasks on fixture apps (from a clone of the mobile-harness repo)"
     )

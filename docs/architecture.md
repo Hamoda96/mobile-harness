@@ -33,6 +33,7 @@ flowchart TB
 | `core/snapshot.py` | Snapshots with a temporary index, diffs, and the rollback that only touches the agents' files. |
 | `core/approvals.py` | One-time approvals: request, grant, consume. |
 | `core/ledger.py` | Every agent run with its tokens, cost and duration. |
+| `core/scenario.py` | Each finished task's scenario and problems, from what the task kept (`mobile-harness scenarios`, `mobile-harness problems`). |
 | `core/metrics.py` | What each finished task cost and how often the work came back (`mobile-harness metrics`). |
 | `core/report.py` | Questions, plans and the review pack, as text. |
 | `core/device_session.py`, `core/evidence.py` | A device test's permission for its tester agent, and the core's own check of its screenshots and videos. |
@@ -69,6 +70,9 @@ Per project, in `.mobile-harness/` (hidden from git through `.git/info/exclude`)
   history.md            one line per finished task
   usage.jsonl           every agent run: tokens, cost, duration
   metrics.jsonl         every finished task: tokens, QA and check failures, sent back, time
+  scenarios/<task>.md   every finished task, told as a story (`mobile-harness scenarios`)
+  problems.jsonl        every problem in every finished task (`mobile-harness problems`)
+  PROBLEMS.md           a summary of problems.jsonl, rewritten when a task ends
   approvals/            pending and granted approvals
   mcp.json              the MCP servers mobile-harness added, per CLI
   account.json          the GitHub account in use, and the git settings it replaced
