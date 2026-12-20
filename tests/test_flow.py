@@ -1583,3 +1583,97 @@ class LessonUnitTests(TempHomeTestCase):
         text = "- x _(lesson i18n: seen in 2 tasks; added 2026-01-01; review 2026-04-01)_\n"
         [saved] = lessons.with_effect(lessons.saved(text), self.items())
         self.assertEqual((saved.since, saved.back_in), (2, ["002"]))
+
+
+class LeadSpendTests(FlowTestCase):
+    """The Lead's own Claude Code session is counted from its transcripts."""
+
+    @staticmethod
+    def reply(at: str, msg: str, tokens: int, session: str = "lead-1") -> str:
+        return json.dumps(
+            {
+                "type": "assistant",
+                "timestamp": at,
+                "sessionId": session,
+                "requestId": f"req-{msg}",
+                "message": {
+                    "id": msg,
+                    "usage": {
+                        "input_tokens": tokens,
+                        "output_tokens": 10,
+                        "cache_read_input_tokens": 5000,
+                        "cache_creation_input_tokens": 100,
+                    },
+                },
+            }
+        )
+
+    def test_usage_counts_each_reply_once_inside_the_window(self) -> None:
+        from mobile_harness.core import lead_usage
+
+        folder = self.tmp / "claude" / "projects" / lead_usage.project_folder_name(self.root)
+        folder.mkdir(parents=True)
+        (folder / "lead-1.jsonl").write_text(
+            "\n".join(
+                [
+                    self.reply("2026-01-01T09:00:00Z", "early", 999),  # before the task
+                    self.reply("2026-01-01T10:00:00.500Z", "a", 1000),
+                    self.reply("2026-01-01T10:00:00.500Z", "a", 1000),  # same reply, 2nd block
+                    self.reply("2026-01-01T10:05:00Z", "b", 2000),
+                    json.dumps({"type": "user", "timestamp": "2026-01-01T10:01:00Z"}),
+                    "not json {",
+                    self.reply("2026-01-01T12:00:00Z", "late", 999),  # after the task
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        (folder / "team-1.jsonl").write_text(
+            self.reply("2026-01-01T10:02:00Z", "t", 50000, session="team-1") + "\n",
+            encoding="utf-8",
+        )
+        files = lead_usage.transcripts(self.root, [self.tmp / "claude"])
+        self.assertEqual(len(files), 2)
+        usage = lead_usage.usage_between(
+            files, "2026-01-01T09:30:00+00:00", "2026-01-01T11:00:00+00:00", {"team-1"}
+        )
+        self.assertEqual((usage.input_tokens, usage.output_tokens), (3000, 20))
+        self.assertEqual((usage.cache_read_tokens, usage.cache_write_tokens), (10000, 200))
+        self.assertEqual(usage.billable_tokens, 3220)
+        self.assertEqual(
+            lead_usage.project_folder_name(Path("/Users/me/my.app")), "-Users-me-my-app"
+        )
+
+    def test_a_closed_task_records_the_leads_spend(self) -> None:
+        from datetime import UTC, datetime
+
+        from mobile_harness.core import lead_usage, metrics
+
+        home = self.tmp / "claude"
+        folder = home / "projects" / lead_usage.project_folder_name(self.root)
+        folder.mkdir(parents=True)
+        self.start()
+        self.team.implementer.append(edit(("README.md", "# My app\n")))
+        self.assertTrue(flow.run_pipeline(self.harness()).ok)
+        now = datetime.now(UTC).isoformat()
+        (folder / "lead-1.jsonl").write_text(self.reply(now, "m1", 4000) + "\n", "utf-8")
+        # The team's own session (its id is in the ledger) is not the Lead's.
+        (folder / "agy-session.jsonl").write_text(
+            self.reply(now, "m2", 9000, session="agy-session") + "\n", "utf-8"
+        )
+        with mock.patch.object(lead_usage, "config_dirs", return_value=[home]):
+            h = self.harness()
+            flow.tested(h, "user")
+            self.assertTrue(flow.close(h).ok)
+        h = self.harness()
+        [row] = metrics.load(h.paths.metrics)
+        self.assertEqual(row["lead_tokens"], 4110)
+        self.assertIn("The Lead's own Claude Code session spent 4.1k more", metrics.text([row]))
+        text = (scenario.scenarios_dir(h.paths.dir) / "001-dark-mode.md").read_text()
+        self.assertIn("the Lead's Claude Code session: 4,110 tokens", text)
+
+    def test_another_lead_is_not_counted(self) -> None:
+        h = self.harness()
+        h.cfg.setdefault("lead", {})["provider"] = "codex"
+        self.start()
+        self.assertIsNone(h.lead_spend(h.store.require_active()))

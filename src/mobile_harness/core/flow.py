@@ -50,8 +50,8 @@ from ..providers.schemas import ROLE_SCHEMAS
 from ..redact import redact
 from ..rules.generator import render
 from ..sources import short_list
-from . import device_session, evidence, lessons, metrics, report, scenario, snapshot
-from .ledger import Ledger
+from . import device_session, evidence, lead_usage, lessons, metrics, report, scenario, snapshot
+from .ledger import Ledger, Usage
 from .locks import LockBusy, file_lock, pid_alive
 from .tasks import (
     COMPONENTS,
@@ -266,11 +266,22 @@ class Harness:
             self.start_crash_capture(task)
         if target in TERMINAL:
             runs = self.ledger.runs(task.id)
-            metrics.record(self.paths.metrics, metrics.task_metrics(task, runs))
+            lead = self.lead_spend(task)
+            metrics.record(self.paths.metrics, metrics.task_metrics(task, runs, lead))
             try:  # the story of the task and its problems; never in the way of the move
-                scenario.record(self.paths.dir, task, self.folder(task), runs)
+                scenario.record(self.paths.dir, task, self.folder(task), runs, lead)
             except Exception as exc:  # noqa: BLE001
                 self.log.event("error", task=task.id, error=f"scenario: {exc!r}")
+
+    def lead_spend(self, task: Task) -> Usage | None:
+        """The Lead's own Claude Code spend while the task was open; None for another Lead.
+        Every session the harness ran itself is the team's, not the Lead's."""
+        if self.cfg.get("lead", {}).get("provider", "claude") != "claude":
+            return None
+        team = {str(run["session_id"]) for run in self.ledger.runs() if run.get("session_id")}
+        dirs = [path for _, path in provider_profiles.profile_dirs(self.cfg, "claude")]
+        end = datetime.now(UTC).isoformat()
+        return lead_usage.for_task(self.root, task.created_at, end, team, dirs)
 
     def off(self, component: str) -> bool:
         """True when an eval run turned this part of the team off for the active task."""

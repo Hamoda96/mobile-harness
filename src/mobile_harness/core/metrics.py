@@ -32,8 +32,11 @@ def _moves(task: Task, frm: str | None, to: str) -> int:
     )
 
 
-def task_metrics(task: Task, runs: list[dict[str, Any]]) -> dict[str, Any]:
-    """The numbers for one task, from its history and its agent runs."""
+def task_metrics(
+    task: Task, runs: list[dict[str, Any]], lead: Usage | None = None
+) -> dict[str, Any]:
+    """The numbers for one task, from its history and its agent runs. `lead` is what the
+    Lead's own session spent meanwhile, when it can be read (Claude Code)."""
     total = Usage()
     providers: dict[str, int] = {}
     profiles: dict[str, int] = {}
@@ -64,6 +67,7 @@ def task_metrics(task: Task, runs: list[dict[str, Any]]) -> dict[str, Any]:
         "minutes": round(_seconds(task.created_at, task.updated_at) / 60, 1),
         "agent_minutes": round(agent_seconds / 60, 1),
         "tokens": total.billable_tokens,
+        "lead_tokens": lead.billable_tokens if lead is not None else None,
         "cache_read_tokens": total.cache_read_tokens,
         "cost_usd": round(total.cost_usd, 4) if total.cost_usd is not None else None,
         "tokens_by_provider": providers,
@@ -124,6 +128,7 @@ def summary(items: list[dict[str, Any]]) -> dict[str, Any]:
         "tasks": len(items),
         "closed": sum(1 for i in items if i.get("state") == State.CLOSED),
         "tokens": sum(int(i.get("tokens", 0)) for i in items),
+        "lead_tokens": sum(int(i.get("lead_tokens") or 0) for i in items),
         "median_tokens": _median([float(i.get("tokens", 0)) for i in items]),
         "tokens_by_provider": by_provider,
         "tokens_by_role": by_role,
@@ -159,6 +164,11 @@ def text(items: list[dict[str, Any]]) -> str:
     ]
     if roles:
         lines.append(f"By agent role: {roles}.")
+    if s["lead_tokens"]:
+        lines.append(
+            f"The Lead's own Claude Code session spent {_k(s['lead_tokens'])} more while "
+            "tasks were open."
+        )
     lines += [
         f"QA failed {s['qa_fails']} times, checks failed {s['check_fails']} times, "
         f"the work was sent back after it was ready {s['rework_after_pass']} times. "
