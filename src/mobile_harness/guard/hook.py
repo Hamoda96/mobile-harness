@@ -30,7 +30,7 @@ from ..config.schema import DEFAULT_GLOBAL, DEFAULT_PROJECT, deep_merge
 from ..core.approvals import Approvals
 from ..debuglog import DebugLog
 from ..paths import ProjectPaths, find_project_root
-from . import mcp_rules
+from . import mcp_rules, seen
 from .globs import matches
 from .policy import ALLOW, SUBAGENT_ROLES, Decision, Policy, Verdict, _strongest
 
@@ -260,6 +260,7 @@ def respond(cli: str, decision: Decision, message: str, role: str) -> tuple[int,
 def run_hook(cli: str, stdin_text: str, env: dict[str, str] | None = None) -> tuple[int, str, str]:
     env = dict(os.environ if env is None else env)
     role = env.get("MOBILE_HARNESS_ROLE", "lead")
+    seen.mark(cli)  # proof for `doctor` that this CLI really runs the hook
     try:
         event = json.loads(stdin_text) if stdin_text.strip() else {}
         if not isinstance(event, dict):

@@ -200,6 +200,15 @@ def _check_receipt(task: Task, kind: str, tree: str | None, ok: frozenset[str]) 
         raise TaskError(f"The {kind} step did not pass ({receipt['status']}).")
 
 
+def lean_review(task: Task) -> bool:
+    """True when the zero-token checks alone may send the change to the user: a small
+    task, or a medium one in fast mode, and only while no risk was found. A risk (a new
+    permission, a migration, a dependency, a change wider than expected) always gets QA."""
+    if task.risks:
+        return False
+    return task.size == Size.S or (task.efficiency_mode == "fast" and task.size == Size.M)
+
+
 def check_transition(task: Task, target: State, limits: Limits, *, tree: str | None = None) -> None:
     """Raise TaskError if `task` may not move to `target` right now."""
     current = task.state
@@ -210,14 +219,13 @@ def check_transition(task: Task, target: State, limits: Limits, *, tree: str | N
     if target not in TRANSITIONS[current]:
         raise TaskError(f"Cannot go from {current} to {target}.")
     small = task.size == Size.S
-    lean = small or (task.efficiency_mode == "fast" and task.size == Size.M)
 
     if current == State.CREATED:
         if target == State.CLOSED and task.type != TaskType.QUESTION:
             raise TaskError("Only a question can be closed without any work.")
         if target == State.QA and task.type != TaskType.REVIEW:
             raise TaskError("Only a review task starts with QA.")
-        if target == State.IMPLEMENTING and not lean and "planner" not in task.ablated:
+        if target == State.IMPLEMENTING and not small and "planner" not in task.ablated:
             raise TaskError(f"A size {task.size} task needs an approved plan first.")
         if task.type in (TaskType.REVIEW, TaskType.QUESTION) and target in (
             State.PLANNING,
@@ -242,8 +250,11 @@ def check_transition(task: Task, target: State, limits: Limits, *, tree: str | N
             "and ask the user."
         )
     no_qa = "qa" in task.ablated
-    if current == State.CHECKING and target == State.REVIEW_READY and not lean and not no_qa:
-        raise TaskError(f"A size {task.size} task needs QA before review.")
+    if current == State.CHECKING and target == State.REVIEW_READY and not no_qa:
+        if task.risks:
+            raise TaskError(f"This change hit a risk ({task.risks[-1]}), so it needs QA.")
+        if not lean_review(task):
+            raise TaskError(f"A size {task.size} task needs QA before review.")
     if current == State.CHECKING and target in (State.QA, State.REVIEW_READY):
         skipped = frozenset({"SKIPPED"}) if "checks" in task.ablated else frozenset()
         _check_receipt(task, "checks", tree, frozenset({"PASS"}) | skipped)
@@ -307,7 +318,8 @@ def apply_transition(task: Task, target: State, note: str = "") -> None:
 def escalate(task: Task, reason: str, to: Size = Size.M) -> bool:
     """Raise the size because of a risk. Returns True if the size changed."""
     order = [Size.S, Size.M, Size.L]
-    task.risks.append(reason)
+    if reason not in task.risks:
+        task.risks.append(reason)
     if order.index(to) > order.index(task.size):
         task.size = to
         task.updated_at = now_iso()

@@ -329,7 +329,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             print("  " + line.render().replace("\n", "\n  "))
         lines += project_lines
     failed = [line for line in lines if line.ok is False]
-    print(f"\n{len(failed)} problem(s)." if failed else "\nAll good.")
+    print("\n" + doctor.summary(lines))
     return EXIT_FAIL if failed else EXIT_OK
 
 

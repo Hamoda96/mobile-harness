@@ -21,6 +21,7 @@ from . import (
     tickets,
 )
 from .core import snapshot
+from .guard import seen as guard_seen
 from .paths import ProjectPaths, find_project_root
 from .platforms import kmp
 from .platforms.android import doctor as android_doctor
@@ -122,6 +123,44 @@ def cooldown_lines(health: Health, name: str) -> list[Line]:
     return lines
 
 
+# What to do when a CLI has the hook on disk but has never called it.
+GUARD_UNSEEN = {
+    "claude": "Open `claude` in a project once; it runs the hook on its first tool call.",
+    "codex": "Open `codex`, run /hooks and trust the mobile-harness hook. Then use Codex once.",
+    "agy": "In a project, ask agy to read local.properties. The guard should block it.",
+}
+
+
+def guard_line(name: str, hooked: bool) -> Line:
+    """The guard of one CLI: missing, on disk but never run, or seen running."""
+    if not hooked:
+        return Line(False, f"{name} guard", "missing", "Run: mobile-harness rules sync --hooks")
+    when = guard_seen.last(name)
+    if when is None:
+        return Line(
+            None,
+            f"{name} guard",
+            f"installed, but {name} has not run it yet",
+            GUARD_UNSEEN.get(name, ""),
+        )
+    return Line(True, f"{name} guard", f"installed; {name} last ran it {guard_seen.age(when)}")
+
+
+def summary(lines: list[Line]) -> str:
+    """The last line of `doctor`: problems and warnings are both counted."""
+    failed = sum(1 for line in lines if line.ok is False)
+    warned = sum(1 for line in lines if line.ok is None)
+    if not failed and not warned:
+        return "All good."
+    parts = []
+    if failed:
+        parts.append(f"{failed} problem(s)")
+    if warned:
+        parts.append(f"{warned} warning(s)")
+    tail = "" if failed else " Nothing is broken; each warning says how to clear it."
+    return ", ".join(parts) + "." + tail
+
+
 def global_checks() -> list[Line]:
     lines = [Line(sys.version_info >= (3, 11), "Python", sys.version.split()[0])]
     version = snapshot.git_version()
@@ -157,29 +196,7 @@ def global_checks() -> list[Line]:
         detail = version_text + ("" if flags_ok else f"; missing flags: {', '.join(missing)}")
         lines.append(Line(flags_ok or None, name, detail, f"Update {name} to the latest version."))
         hooked = generator.hook_installed(name)
-        hook_fix = "Run: mobile-harness rules sync --hooks"
-        if name == "codex" and hooked:
-            lines.append(
-                Line(
-                    None,
-                    "codex guard",
-                    "installed; Codex runs it only after you trust it once",
-                    "Open `codex`, run /hooks and trust the mobile-harness hook.",
-                )
-            )
-        elif name == "agy" and hooked:
-            lines.append(
-                Line(
-                    None,
-                    "agy guard",
-                    "installed; check once that agy runs it",
-                    "In a project, ask agy to read local.properties. The guard should block it.",
-                )
-            )
-        else:
-            lines.append(
-                Line(hooked, f"{name} guard", "installed" if hooked else "missing", hook_fix)
-            )
+        lines.append(guard_line(name, hooked))
         if name == "agy":
             lines += agy_quota_lines(provider)
         for ok, detail, fix in provider_profiles.global_lines(cfg, name, exe=provider.executable()):

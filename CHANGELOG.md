@@ -6,6 +6,36 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- A medium task always stops with a plan for you to approve, in every efficiency mode.
+  `fast` mode used to send medium tasks straight to the Implementer.
+- A risk always gets QA. A detector's risk finding (a new permission, a migration, a
+  second library for the same job) is now recorded on a task of any size, and the task
+  cannot reach review without QA, `fast` mode included. Before, a small task that a risk
+  raised to medium still skipped QA in `fast` mode.
+- A small task that touches more than six files grows to medium and gets QA: the size the
+  Lead gave is a guess, the files the change touched are a fact.
+- `mobile-harness doctor` counts warnings in its last line and no longer says "All good"
+  above them.
+- `mobile-harness doctor` shows a CLI's guard as working only after that CLI has really
+  run it. The guard stamps `~/.mobile-harness/state/guard-seen.json` when a CLI calls it;
+  the Codex and Antigravity warnings clear on their own after the first real call, and
+  Claude Code's guard warns until then too.
+- `mobile-harness task status` leaves the spend lines out while the team is working, so
+  the Lead's polling adds less to its context. They are shown when the team stops.
+- The default `efficiency.mode` in the README matches the code (`balanced`).
+
+### Added
+- CI runs the desktop app's type check and tests on every pull request.
+
+## [1.0.0rc2] - 2026-12-16
+
+### Added
+- The virtual office: `harness ui` in the browser, and a desktop app for macOS, Windows
+  and Linux, with a 2D studio floor, per-agent channels, one-click role and account
+  switching, a native folder picker and optional voice input. See [docs/ui.md](docs/ui.md).
+- Token efficiency modes: `auto`, `fast`, `balanced` and `thorough`.
+
 ## [1.0.0rc1] - 2026-12-13
 
 The first release candidate: everything planned through v1.0. The core and all three

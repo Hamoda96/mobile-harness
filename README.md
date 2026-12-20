@@ -14,7 +14,7 @@
   <img alt="No telemetry" src="https://img.shields.io/badge/telemetry-none-brightgreen.svg">
 </p>
 
-> **Status: release candidate (1.0.0rc1), built in the open.** Everything on the
+> **Status: release candidate (1.0.0rc2), built in the open.** Everything on the
 > [roadmap](#roadmap) through v1.0 is built: the core, Android, iOS, Kotlin Multiplatform,
 > Flutter, React Native, and the evals. Before 1.0.0 it will be tried on a real app, and
 > the agent evals will be run and published. Watch the repository to hear when it ships.
@@ -70,7 +70,7 @@ See the [virtual office guide](docs/ui.md) for setup, desktop builds and voice i
 | 🧾 **Evidence-first QA** | Every acceptance criterion gets a test, a screenshot, a log or a check. The report shows what was verified ✓ and what was not ⚠. |
 | 🔐 **Safety guard on every agent** | Native hooks in all three CLIs: no reading secrets, no store uploads, no pushes and no destructive commands without your one-time approval. |
 | ⛽ **Quota-aware fallback** | When a vendor hits its limit, the role moves to the next vendor you allowed, and resumes from the task file. Antigravity's quota is checked before each run, so no turn is wasted. |
-| ⚡ **Token efficiency modes** | `Auto`, `Fast`, `Balanced` and `Thorough` presets: Zero-MCP isolation for sub-agents, delta resume prompts, compact diffs, and zero-token `Auto` routing that uses a single warm Implementer on localized S/M tasks and escalates to QA if blast radius or risk grows. |
+| ⚡ **Token efficiency modes** | `Auto`, `Fast`, `Balanced` and `Thorough` presets: Zero-MCP isolation for sub-agents, delta resume prompts, compact diffs, and zero-token `Auto` routing. `Fast` lets the zero-token checks stand in for QA on localized S/M tasks; a medium task still shows you a plan first, and QA always runs when a risk is found or the change turns out wider than expected. |
 | 🏢 **Local Virtual Office & voice** | Run `harness ui` in your browser or use the macOS/Windows/Linux desktop app: 2D animated studio floor, live per-agent channels, one-click role/account switching, native folder picker, and optional voice dictation (Gemini / OpenAI / local Whisper). |
 | 🎛️ **Models you control** | Defaults per role and task size, and an allowed list. The Lead may switch a model for one task only from your list, and says why. |
 | 🏛️ **Architecture-aware** | Detects how your app is built (MVVM or MVI, TCA, Bloc, Riverpod, Redux…), asks once which architecture new code follows, and gives every agent the same rules from official guidance. Legacy code keeps its existing style. |
@@ -179,7 +179,7 @@ name = "Lead"
 language = "en"            # plans, QA summaries & Lead replies follow this language
 
 [efficiency]
-mode = "auto"              # auto | fast | balanced | thorough
+mode = "balanced"          # auto | fast | balanced | thorough
 
 [roles.planner]
 providers = ["claude", "codex", "agy"]     # fallback order

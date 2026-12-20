@@ -98,7 +98,8 @@ DEFAULT_GLOBAL: dict[str, Any] = {
     "budget": {"enabled": False, "S": 60000, "M": 400000, "L": 1200000},
     # Token efficiency preset:
     # - auto: analyzes task size, scope & risk (0 tokens) to pick fast / balanced / thorough
-    # - fast: single warm Implementer + zero-token gates for S & M (lowest tokens)
+    # - fast: zero-token gates instead of QA on S and M while no risk is found (lowest
+    #   tokens). A medium task still shows you a plan first, and a risk always gets QA.
     # - balanced: Zero-MCP sub-agents + delta resume + compact diffs + Planner/QA on M/L
     # - thorough: full cross-vendor QA + full diffs + high/default effort
     "efficiency": {"mode": "balanced"},

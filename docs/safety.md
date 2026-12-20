@@ -182,11 +182,20 @@ your user can do. mobile-harness combines the guard with each CLI's own sandbox 
 permission modes, so that one bypass does not open everything. Run agents in a
 container or a separate user account if you need a hard boundary.
 
-Known gaps in v0.1:
+A hook file on disk does not prove the CLI runs it, so the guard leaves a small stamp
+in `~/.mobile-harness/state/guard-seen.json` each time a CLI really calls it (at most one
+write an hour). `mobile-harness doctor` reads the stamp: a guard is `✓` only after its CLI
+has run it on this computer, and `⚠ installed, but ... has not run it yet` until then.
+
+Known gaps:
 
 - Codex runs user hooks only after you trust them once: open `codex`, run `/hooks`, and
-  trust the mobile-harness hook. `mobile-harness doctor` reminds you.
-- The Antigravity hook follows Antigravity's documented hook format, but has not been
-  run against a real agy yet. `mobile-harness doctor` says how to check it once.
+  trust the mobile-harness hook. Until Codex has run it, `mobile-harness doctor` warns.
+- The Antigravity hook follows Antigravity's documented hook format, but the maintainers
+  have not run it against a real agy yet. Check it once on your computer: in a project,
+  ask agy to read `local.properties`. The guard should block it, and `doctor` then shows
+  when agy last ran the guard.
+- The stamp says the CLI called the guard, not that every rule matched that CLI's tool
+  names. A live self-test of each rule in each CLI is planned.
 
 To report a vulnerability, see [SECURITY.md](../SECURITY.md).

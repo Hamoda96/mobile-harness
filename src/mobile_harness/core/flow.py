@@ -65,6 +65,7 @@ from .tasks import (
     TaskStore,
     TaskType,
     escalate,
+    lean_review,
     now_iso,
 )
 
@@ -359,18 +360,12 @@ class Harness:
         return mode if mode in EFFICIENCY_MODES else "balanced"
 
     def skip_planner(self, task: Task) -> bool:
-        mode = self.efficiency_mode(task)
-        return (
-            task.size == Size.S
-            or "planner" in task.ablated
-            or (mode == "fast" and task.size == Size.M)
-        )
+        """Only a small task goes without a plan. A medium task always shows the user a
+        plan to approve, in every efficiency mode."""
+        return task.size == Size.S or "planner" in task.ablated
 
     def skip_qa(self, task: Task) -> bool:
-        mode = self.efficiency_mode(task)
-        return (
-            task.size == Size.S or "qa" in task.ablated or (mode == "fast" and task.size == Size.M)
-        )
+        return "qa" in task.ablated or lean_review(task)
 
     def _disable_mcp(self, role: str, task: Task) -> bool:
         if role == device_session.ROLE:
@@ -981,7 +976,7 @@ def check_step(h: Harness) -> StepResult:
         if f.severity == Severity.CRITICAL and f"{f.detector}:{f.where()}" not in waived
     ]
     for finding in findings:
-        if finding.escalate and task.size == Size.S:
+        if finding.escalate:  # a risk: the size grows if it was small, and QA is certain
             escalate(task, f"{finding.detector}: {finding.message}")
     gradle_status = gradle.status if gradle else "SKIPPED"
     build_status = _overall([result.status for _, result in builds])
@@ -1654,6 +1649,23 @@ def _code_step_next(h: Harness, task: Task) -> bool:
     )
 
 
+def widen_if_needed(h: Harness, task: Task) -> None:
+    """The size the Lead gave is a guess; the files the change really touched are a fact.
+    A change wider than a lean task may be gets QA: a small task grows to medium, and a
+    medium task leaves fast mode."""
+    touched = len(task.agent_files)
+    if touched <= FAST_MAX_FILES:
+        return
+    reason = f"touched {touched} files (more than {FAST_MAX_FILES})"
+    if task.size == Size.S and escalate(task, reason):
+        task.record_decision("size_escalated", to=str(task.size), reason=reason)
+        h.store.save(task)
+    elif task.size == Size.M and task.efficiency_mode == "fast":
+        task.efficiency_mode = "balanced"
+        task.record_decision("efficiency_escalated", reason=reason)
+        h.store.save(task)
+
+
 def _pipeline_step(h: Harness, task: Task) -> StepResult | None:
     """Run the next step for the task's state. None means the task needs the user."""
     if _code_step_next(h, task):
@@ -1683,17 +1695,7 @@ def _pipeline_step(h: Harness, task: Task) -> StepResult | None:
                 + result.message,
             )
         if result.ok:
-            if (
-                task.efficiency_mode == "fast"
-                and task.size == Size.M
-                and len(task.agent_files) > FAST_MAX_FILES
-            ):
-                task.efficiency_mode = "balanced"
-                task.record_decision(
-                    "efficiency_escalated",
-                    reason=f"touched {len(task.agent_files)} files (> {FAST_MAX_FILES})",
-                )
-                h.store.save(task)
+            widen_if_needed(h, task)
             no_qa = h.skip_qa(task)
             target = State.REVIEW_READY if no_qa else State.QA
             h.move(task, target, tree=result.data["tree"])
@@ -1938,11 +1940,12 @@ def status(h: Harness, wait_s: float = 0) -> StepResult:
             break
     task = h.store.get(task.id)
     working = task.state not in TERMINAL and runner_alive(h, task)
-    lines = [
-        f"Task {task.id}: {task.state}{' (the team is working)' if working else ''}.",
-        f"Spent so far: {report.tokens(h.ledger.total(task.id))}.",
-    ]
-    lines += report.spend_breakdown(h.ledger.runs(task.id))
+    lines = [f"Task {task.id}: {task.state}{' (the team is working)' if working else ''}."]
+    if not working:
+        # The Lead polls this while the team works, and every line it reads stays in its
+        # context for the rest of the chat. The spend is shown once the team stops.
+        lines.append(f"Spent so far: {report.tokens(h.ledger.total(task.id))}.")
+        lines += report.spend_breakdown(h.ledger.runs(task.id))
     if task.blocked_reason:
         lines.append(f"Why it stopped: {task.blocked_reason}")
     hint = next_hint(task, working=working)
