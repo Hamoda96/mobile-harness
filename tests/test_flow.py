@@ -1650,7 +1650,8 @@ class LeadSpendTests(FlowTestCase):
         from mobile_harness.core import lead_usage, metrics
 
         home = self.tmp / "claude"
-        folder = home / "projects" / lead_usage.project_folder_name(self.root)
+        # The project as the harness found it (on macOS /var is really /private/var).
+        folder = home / "projects" / lead_usage.project_folder_name(self.harness().root)
         folder.mkdir(parents=True)
         self.start()
         self.team.implementer.append(edit(("README.md", "# My app\n")))

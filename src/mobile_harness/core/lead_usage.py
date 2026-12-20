@@ -53,6 +53,9 @@ def _when(text: str) -> datetime | None:
 
 def transcripts(root: Path, dirs: Iterable[Path]) -> list[Path]:
     names = {project_folder_name(root), project_folder_name(root.resolve())}
+    shell = os.environ.get("PWD")  # the path as typed, before links are resolved
+    if shell and Path(shell).resolve() == root.resolve():
+        names.add(project_folder_name(Path(shell)))
     files: list[Path] = []
     for base in dirs:
         for name in names:
