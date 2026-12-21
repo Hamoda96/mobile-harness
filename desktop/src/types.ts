@@ -144,4 +144,25 @@ export type Log = {
   line?: string;
   [key: string]: unknown;
 };
+export type Column = "backlog" | "todo" | "in_progress" | "done";
+export type Card = {
+  id: string;
+  title: string;
+  notes: string;
+  column: Column;
+  type: string;
+  source: string;
+  key: string;
+  status: string;
+  sprint: string;
+  url: string;
+  task: string;
+  created_at: string;
+  updated_at: string;
+};
+export type BoardData = {
+  cards: Card[];
+  source: { tool?: string; project?: string; scope?: string };
+  trackers: { tool: string; server: string }[];
+};
 export type Send = (route: string, data: object) => Promise<boolean>;

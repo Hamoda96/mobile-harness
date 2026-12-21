@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from .. import proc
+from .. import proc, tickets
 from ..core import flow, snapshot
 from ..core.ledger import Run
 from ..core.locks import file_lock
@@ -121,7 +121,9 @@ class Chat:
             raise ValueError("Invalid Lead session.")
         prompt = (
             "You are the Lead. Follow this project's AGENTS.md and harness rules. "
-            "Leave plan, guard and review decisions to the user in the office.\n" + text
+            "Leave plan, guard and review decisions to the user in the office. "
+            "The office shows this project's task board: read and change it only with "
+            "`mobile-harness board` (`mobile-harness board --help`).\n" + text
         )
         env = {
             k: v
@@ -149,6 +151,9 @@ class Chat:
                     "--verbose",
                     "--allowedTools",
                     "Bash(mobile-harness task *)",
+                    "Bash(mobile-harness board)",
+                    "Bash(mobile-harness board *)",
+                    *tickets.claude_tools(h.root, h.cfg, profile.dir_path),
                 ]
                 if resume:
                     argv += ["--resume", resume]

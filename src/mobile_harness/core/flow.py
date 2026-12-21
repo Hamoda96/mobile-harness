@@ -50,7 +50,17 @@ from ..providers.schemas import ROLE_SCHEMAS
 from ..redact import redact
 from ..rules.generator import render
 from ..sources import short_list
-from . import device_session, evidence, lead_usage, lessons, metrics, report, scenario, snapshot
+from . import (
+    board,
+    device_session,
+    evidence,
+    lead_usage,
+    lessons,
+    metrics,
+    report,
+    scenario,
+    snapshot,
+)
 from .ledger import Ledger, Usage
 from .locks import LockBusy, file_lock, pid_alive
 from .tasks import (
@@ -272,6 +282,14 @@ class Harness:
                 scenario.record(self.paths.dir, task, self.folder(task), runs, lead)
             except Exception as exc:  # noqa: BLE001
                 self.log.event("error", task=task.id, error=f"scenario: {exc!r}")
+            self.board_task_ended(task, done=target == State.CLOSED)
+
+    def board_task_ended(self, task: Task, *, done: bool) -> None:
+        """Move the task's card on the board. A board problem never stops a task."""
+        try:
+            board.Board(self.paths).task_ended(task.id, done=done)
+        except Exception as exc:  # noqa: BLE001
+            self.log.event("error", task=task.id, error=f"board: {exc!r}")
 
     def lead_spend(self, task: Task) -> Usage | None:
         """The Lead's own Claude Code spend while the task was open; None for another Lead.
@@ -542,7 +560,10 @@ def start_task(
     *,
     on_dirty: str | None = None,
     pr: int | None = None,
+    card: str = "",
 ) -> StepResult:
+    if card:
+        board.Board(h.paths).get(card)  # a wrong card stops here, before anything starts
     if (active := h.store.active()) is not None:
         return StepResult(
             False,
@@ -607,6 +628,8 @@ def start_task(
     if task_type == TaskType.QUESTION:
         h.move(task, State.CLOSED, note="questions are answered by the Lead directly")
         return StepResult(True, "Questions need no task: answer from the code directly.")
+    if card:
+        board.Board(h.paths).link(card, task.id)
     nxt = (
         "mobile-harness task step plan"
         if not h.skip_planner(task) and task_type not in (TaskType.REVIEW,)
@@ -2358,6 +2381,7 @@ def rollback(h: Harness, *, dry_run: bool = False) -> StepResult:
             h.move(task, State.CANCELLED, note="rolled back")
         else:
             h.store.save(task)
+            h.board_task_ended(task, done=False)
     return StepResult(result.clean, "\n".join(lines), str(task.state))
 
 

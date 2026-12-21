@@ -5,8 +5,8 @@ import re
 from dataclasses import asdict
 from pathlib import Path
 
-from .. import conventions
-from ..core import approvals, evidence, flow, report, snapshot
+from .. import conventions, tickets
+from ..core import approvals, board, evidence, flow, report, snapshot
 from ..core.ledger import Usage
 from ..core.tasks import State, TaskStore, TaskType
 from ..guard.globs import matches
@@ -345,6 +345,41 @@ def state(h, chat):
             )
         data["task"] = info
     return data
+
+
+def board_state(h):
+    data = board.Board(h.paths).read()
+    return {
+        "cards": data["cards"],
+        "source": data.get("source") or {},
+        "trackers": tickets.found(h.root, h.cfg),
+    }
+
+
+def board_change(h, data):
+    cards = board.Board(h.paths)
+    kind = data["action"]
+    if kind == "add":
+        return cards.add(
+            data["title"],
+            notes=data.get("notes", ""),
+            column=data.get("column", "todo"),
+            kind=data.get("type", "task"),
+        )
+    if kind == "edit":
+        return cards.edit(
+            data["id"], title=data.get("title"), notes=data.get("notes"), kind=data.get("type")
+        )
+    if kind == "move":
+        cards.move([data["id"]], data["column"], before=data.get("before", ""))
+        return {}
+    if kind == "remove":
+        cards.remove([data["id"]])
+        return {}
+    if kind == "source":
+        cards.remember_source(data["tool"], data.get("project", ""), data.get("scope", ""))
+        return {}
+    raise ValueError("Unknown board change.")
 
 
 def diff(h):

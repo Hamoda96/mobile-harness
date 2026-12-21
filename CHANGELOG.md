@@ -7,6 +7,9 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Changed
+- The guard treats the project's ticket server, and any server named after a tracker, like
+  your own connections: every tool that does more than read asks you first.
+- In the office, a Claude Code Lead can read tickets from the project's tracker servers.
 - A medium task always stops with a plan for you to approve, in every efficiency mode.
   `fast` mode used to send medium tasks straight to the Implementer.
 - A risk always gets QA. A detector's risk finding (a new permission, a migration, a
@@ -26,6 +29,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - The default `efficiency.mode` in the README matches the code (`balanced`).
 
 ### Added
+- Task board: every project has Backlog, To do, In progress and Done in the virtual office.
+  Add and drag cards, ask the Lead to add or move them, and give a card to the team with
+  Start: it follows the task to Done. **Import tasks** has the Lead bring your tickets from
+  Zoho Sprints, Linear, Jira or another tracker; importing again updates the same cards and
+  never changes the tracker. `mobile-harness board` does the same in the terminal, and
+  `mobile-harness task new --card B3` links a task to its card. See docs/board.md.
 - The Lead's spend: with Claude Code as the Lead, each finished task records what the
   Lead's own session spent while it was open (`lead_tokens` in `metrics.jsonl`), read from
   the token counts in Claude Code's transcripts for this project, leaving out the team's

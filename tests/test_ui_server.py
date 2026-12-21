@@ -193,6 +193,26 @@ class OfficeTests(TempHomeTestCase):
                 Policy(self.root).check_command(name + " ui --serve").verdict, Verdict.DENY
             )
 
+    def test_board(self):
+        card = self.request("board", dict(action="add", title="بحث", column="backlog"))
+        self.request("board", dict(action="add", title="Second", column="todo"))
+        self.request("board", dict(action="edit", id=card["id"], notes="Details"))
+        self.request("board", dict(action="move", id=card["id"], column="todo", before="B2"))
+        self.request(
+            "board", dict(action="source", tool="zoho-sprints", project="App", scope="mine")
+        )
+        board = self.request("board")
+        self.assertEqual(["B1", "B2"], [c["id"] for c in board["cards"]])
+        self.assertEqual("todo", board["cards"][0]["column"])
+        self.assertEqual("App", board["source"]["project"])
+        self.request("board", dict(action="remove", id="B2"))
+        self.request("board", dict(action="remove", id="B2"), code=400)
+        self.request("board", dict(action="clear"), code=400)
+        self.request("board", Authorization=None, code=401)
+        w = Watcher(self.paths, chat.Chat(self.paths.dir))
+        self.assertIn("board", dict(w.poll()))
+        self.assertNotIn("board", dict(w.poll()))
+
     def test_connections(self):
         self.request("add", dict(kind="codex", name="work", dir=str(self.tmp / "work")))
         with patch("mobile_harness.providers.profiles.auth_status"):

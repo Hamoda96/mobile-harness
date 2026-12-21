@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { TaskCard, GuardCard } from "./Cards";
 import { Stage } from "./Stage";
 import type { Run, Task, State, Approval } from "./types";
+import type { Card } from "./types";
+import { CardView, importRequest, matching, place } from "./Board";
 import { aggregate, parseFrame } from "./api";
 
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => false }));
@@ -97,4 +99,59 @@ it("uses live role data and marks the active handoff", () => {
   expect(html).toContain("EXECUTIVE");
   expect(html).toContain("Plan this task");
   expect(html).not.toContain("Device tester");
+});
+
+const card = (id: string, extra: Partial<Card> = {}) =>
+  ({
+    id,
+    title: id,
+    notes: "",
+    column: "todo",
+    type: "task",
+    source: "",
+    key: "",
+    status: "",
+    sprint: "",
+    url: "",
+    task: "",
+    ...extra,
+  }) as Card;
+it("places a dropped card where the server will", () => {
+  const cards = [card("B1"), card("B2"), card("B3")];
+  const ids = (list: Card[]) => list.map((c) => c.id).join();
+  expect(ids(place(cards, "B3", "todo", "B1"))).toBe("B3,B1,B2");
+  expect(ids(place(cards, "B1", "done"))).toBe("B2,B3,B1");
+  expect(place(cards, "B1", "done")[2].column).toBe("done");
+  expect(place(cards, "B1", "todo", "B1")).toBe(cards);
+});
+it("finds cards by title, key and status", () => {
+  const cards = [
+    card("B1", { title: "شاشة البحث", key: "41", status: "To do" }),
+    card("B2", { title: "Login", type: "bug" }),
+  ];
+  expect(matching(cards, "41 do").map((c) => c.id)).toEqual(["B1"]);
+  expect(matching(cards, "BUG")).toHaveLength(1);
+  expect(matching(cards, "")).toHaveLength(2);
+});
+it("asks the Lead for an import in plain words", () => {
+  expect(importRequest("zoho-sprints", " App ", "mine")).toBe(
+    'Import tasks from Zoho Sprints, project "App" into this project\'s board: my open tasks.',
+  );
+});
+it("offers to start only work that has not started", () => {
+  const html = (c: Card, canStart = true) =>
+    renderToStaticMarkup(
+      <CardView
+        card={c}
+        canStart={canStart}
+        open={vi.fn()}
+        start={vi.fn()}
+        drag={vi.fn()}
+        drop={vi.fn()}
+      />,
+    );
+  expect(html(card("B1"))).toContain("Start B1");
+  expect(html(card("B1"), false)).toContain("disabled");
+  expect(html(card("B1", { column: "done" }))).not.toContain("Start B1");
+  expect(html(card("B1", { title: "<b>x</b>" }))).toContain("&lt;b&gt;");
 });

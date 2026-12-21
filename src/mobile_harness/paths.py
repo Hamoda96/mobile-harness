@@ -62,6 +62,10 @@ class ProjectPaths:
         return self.dir / "metrics.jsonl"
 
     @property
+    def board(self) -> Path:
+        return self.dir / "board.json"
+
+    @property
     def log(self) -> Path:
         return self.dir / "log.jsonl"
 

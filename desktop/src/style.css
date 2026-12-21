@@ -1686,3 +1686,267 @@ dialog header {
     max-height: 40vh;
   }
 }
+
+/* ---- Project task board ---- */
+.viewSwitch {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--base);
+  border: 1px solid var(--border);
+}
+.viewSwitch button {
+  padding: 5px 11px;
+  font-size: 12.5px;
+  border-radius: 8px;
+  color: var(--muted);
+}
+.viewSwitch button.chosen {
+  background: var(--elevated);
+  color: var(--accent);
+  box-shadow: 0 1px 3px #0000001f;
+}
+.viewSwitch svg {
+  width: 14px;
+  height: 14px;
+}
+.app.boardView,
+.app.boardView.right {
+  grid-template-columns: var(--left) minmax(0, 1fr);
+}
+.app.boardView.left {
+  grid-template-columns: 0 minmax(0, 1fr);
+}
+.board {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.boardHeader {
+  padding: 14px 20px 10px;
+}
+.boardSearch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding-inline: 11px;
+  width: min(300px, 60%);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--elevated);
+  color: var(--muted);
+}
+.boardSearch:focus-within {
+  border-color: var(--accent);
+}
+.boardSearch input {
+  margin: 0;
+  padding: 8px 0;
+  border: 0;
+  outline: none;
+  background: none;
+  font-size: 13px;
+}
+.boardColumns {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(210px, 1fr));
+  gap: 12px;
+  padding: 4px 20px 6px;
+  overflow-x: auto;
+}
+.boardColumn {
+  --mark: var(--rim);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 12px 8px 8px;
+  border-radius: 14px;
+  background: var(--base);
+  border: 1px solid var(--border);
+}
+.boardColumn.todo {
+  --mark: var(--accent);
+}
+.boardColumn.in_progress {
+  --mark: var(--alert);
+}
+.boardColumn.done {
+  --mark: var(--good);
+}
+.boardColumn.over {
+  border-color: var(--accent);
+}
+.boardColumn h3 {
+  padding: 0 6px 10px;
+  font-size: 13px;
+}
+.boardColumn h3 i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mark);
+}
+.boardColumn h3 small {
+  margin-inline-start: auto;
+}
+.boardCards {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 1px;
+}
+.boardCard {
+  flex: none;
+  padding: 10px 11px 7px;
+  border-radius: 11px;
+  background: var(--elevated);
+  border: 1px solid var(--border);
+  cursor: grab;
+}
+.boardCard:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.boardCard.over {
+  box-shadow: 0 -2px 0 var(--accent);
+}
+.boardCard .cardTitle {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  width: 100%;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  border-radius: 4px;
+}
+.boardCard .cardTitle:enabled:hover {
+  background: none;
+}
+.cardMeta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  margin-top: 6px;
+  color: var(--muted);
+}
+.cardMeta svg {
+  width: 13px;
+  height: 13px;
+}
+.boardCard.bug .cardMeta > svg {
+  color: var(--red);
+}
+.boardCard.feature .cardMeta > svg {
+  color: var(--accent);
+}
+.cardMeta small {
+  font-size: 11px;
+  white-space: nowrap;
+}
+.cardStatus {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--base);
+}
+.cardStart {
+  margin-inline-start: auto;
+  padding: 3px 7px;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--accent);
+}
+.addCard {
+  width: 100%;
+  margin-top: 6px;
+  padding: 7px 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.boardColumn > textarea {
+  flex: none;
+  margin: 6px 0 0;
+  resize: none;
+  font-size: 13px;
+  background: var(--elevated);
+}
+.boardEmpty {
+  padding: 14px 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+.boardFields {
+  display: flex;
+  gap: 12px;
+}
+.boardFields label {
+  flex: 1;
+  margin-top: 0;
+}
+.boardLead {
+  flex: none;
+  max-height: 45%;
+  overflow: auto;
+  padding: 6px 20px 16px;
+}
+.boardLead .composer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 8px 8px 14px;
+}
+.boardReply {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 4px 6px 8px;
+  font-size: 13px;
+}
+.boardReply b {
+  font-size: 12px;
+  color: var(--accent);
+}
+.boardReply p {
+  flex: 1;
+  max-height: 96px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.boardReply button {
+  padding: 3px 8px;
+  font-size: 12px;
+  color: var(--accent);
+}
+@media (max-width: 1040px) {
+  .boardColumns {
+    grid-template-columns: repeat(4, minmax(230px, 1fr));
+  }
+}
+@media (max-width: 780px) {
+  .app.boardView,
+  .app.boardView.left,
+  .app.boardView.right {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .viewSwitch span {
+    display: none;
+  }
+  .boardHeader,
+  .boardColumns,
+  .boardLead {
+    padding-inline: 12px;
+  }
+}

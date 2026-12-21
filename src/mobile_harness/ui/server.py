@@ -168,6 +168,8 @@ class Handler(BaseHTTPRequestHandler):
         h = flow.Harness.open(root)
         if route == "state":
             return self.send(workspace.state(h, chat))
+        if route == "board":
+            return self.send(workspace.board_state(h))
         if route == "diff":
             return self.send(workspace.diff(h))
         if route == "evidence" and len(rest) == 2:
@@ -201,6 +203,8 @@ class Handler(BaseHTTPRequestHandler):
         chat = self.server.chat(key, root)
         if route == "action":
             return workspace.action(h, data, self.server.owned)
+        if route == "board":
+            return workspace.board_change(h, data)
         if route == "guard":
             return workspace.guard(h, data)
         if route == "chat":
