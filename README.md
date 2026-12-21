@@ -81,6 +81,7 @@ See the [virtual office guide](docs/ui.md) for setup, desktop builds and voice i
 | 🔌 **One MCP setup for every CLI** | Setup offers the official MCP servers for your platforms (MobileBuildMCP for iOS, Xcode's own server, the Kotlin docs, the Dart and Flutter server, Maestro) and writes them for Claude Code, Codex and Antigravity at once, pinned, telemetry off. Device and simulator tools still ask you first. |
 | 🔗 **Your own servers, in every CLI** | The MCP servers you set up in one CLI (a ticket tracker, a design tool) are imported once and added to all three. Their secrets move to your keychain; the CLIs start them through mobile-harness, so no file holds a token. |
 | 🎫 **Tickets, read at the source** | Name a ticket and the Lead reads it from Linear, Jira, GitHub Issues or your own tracker, and the team plans from its real text. Tickets are written in your team's language and style, and every change to one asks you first. |
+| 📋 **A task board per project** | Backlog, to do, in progress and done, inside the office. Add cards yourself or ask the Lead, import your tickets from Zoho Sprints, Linear or Jira, and start one with the team: its card follows the task. |
 | 👥 **The right GitHub account per project** | Personal and work accounts on one computer: each project commits with its own name and email, and pushes with its own key or login. No tokens are stored: gh keeps them, and agents never see them. |
 | 📏 **Rules that stick** | When you correct the team, the lead proposes one short project rule. Once you agree, every agent follows it in every task. |
 
@@ -225,6 +226,7 @@ enabled = true             # the code map: Graphify, on this computer, code only
 - [MCP servers](docs/mcp.md): the catalog, how one definition is written for each CLI, how your files are kept safe, and what the guard does with MCP tools.
 - [Connections](docs/connections.md): your own MCP servers, imported from your CLIs, secrets in your keychain, and how the CLIs start them.
 - [Tickets](docs/tickets.md): where a project's tickets are, how the Lead reads them, the ticket language and style, and why every change asks you.
+- [Task board](docs/board.md): each project's board, importing tickets, and giving a card to the team.
 - [Device testing](docs/device-testing.md): who tests on a device, how an agent's device test runs, Flutter and React Native builds, Maestro flows as the regression suite, test accounts for apps with a login, the proof it needs, and what the tester may never do.
 - [GitHub accounts](docs/accounts.md): personal and work accounts, what changes in a repository, the token helper, and switching back.
 - [Flutter](docs/platforms/flutter.md): packages and the FVM SDK, analyze on reached code, lints on new lines, formatting, impacted tests, goldens, native builds, ARB translations and doctor.

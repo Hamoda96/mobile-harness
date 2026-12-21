@@ -8,6 +8,7 @@ See docs/tickets.md.
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 from collections.abc import Iterable
@@ -116,6 +117,44 @@ def guess(root: Path, global_cfg: dict[str, Any], providers: Iterable[str]) -> t
         if tool := tool_of(name, where):
             return tool, name
     return "", ""
+
+
+def found(root: Path, cfg: dict[str, Any]) -> list[dict[str, str]]:
+    """The trackers this project can import tickets from, the project's own first."""
+    own = settings(cfg)
+    out = []
+    if own["tool"] in TOOLS:
+        out.append({"tool": own["tool"], "server": own["server"]})
+    providers = cfg.get("privacy", {}).get("allowed_providers", [])
+    servers = list(project_servers(root, providers).items())
+    servers += [(c.name, c.url) for c in mcp.user_connections(cfg).values()]
+    servers += [(name, _where(entry)) for name, entry in _claude_servers(root).items()]
+    for name, where in servers:
+        tool = tool_of(name, where)
+        if tool and all(t["tool"] != tool for t in out):
+            out.append({"tool": tool, "server": name})
+    return out
+
+
+def _claude_servers(root: Path, folder: Path | None = None) -> dict[str, Any]:
+    """The servers you added to Claude Code yourself, for every project or for this one."""
+    try:
+        data = json.loads(((folder or Path.home()) / ".claude.json").read_text(encoding="utf-8"))
+        local = (data.get("projects") or {}).get(str(root)) or {}
+        return {**(data.get("mcpServers") or {}), **(local.get("mcpServers") or {})}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
+
+
+def claude_tools(root: Path, cfg: dict[str, Any], folder: Path | None = None) -> list[str]:
+    """--allowedTools entries that let a headless Claude Lead read tickets.
+
+    Only servers the guard knows as trackers: it still stops every tool that changes one.
+    """
+    names = {*project_servers(root, ["claude"]), *_claude_servers(root, folder)}
+    server = settings(cfg)["server"]
+    trackers = sorted(n for n in names if n == server or tool_of(n))
+    return ["mcp__" + re.sub(r"[^A-Za-z0-9_-]", "_", name) for name in trackers]
 
 
 def label(tool: str) -> str:

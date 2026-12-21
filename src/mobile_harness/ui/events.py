@@ -63,6 +63,8 @@ class Watcher:
             yield "chat_delta" if self.chat.busy else "chat_done", {"text": self.chat.partial}
         if self.changed("partial", self.chat.partial) and self.chat.partial:
             yield "chat_delta", {"text": self.chat.partial}
+        if self.changed("board", stamp(paths.board)):
+            yield "board", {"updated": str(self.last["board"][1])}
         today = datetime.now(UTC).date().isoformat()
         logs = [(paths.debug / f"{today}.jsonl", "debug_event")]
         logs.extend((p, "runner_log") for p in files if p.name == "runner.log")

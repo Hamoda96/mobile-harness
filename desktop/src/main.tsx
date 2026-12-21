@@ -16,6 +16,7 @@ import {
   MessageSquareText,
   Trash2,
   GitBranch,
+  SquareKanban,
   X,
 } from "lucide-react";
 import "@fontsource-variable/geist/index.css";
@@ -27,6 +28,7 @@ import { TaskCard, GuardCard } from "./Cards";
 import { Setup, Connections, Add } from "./Connections";
 import { Inspector } from "./Inspector";
 import { VoiceControls } from "./Voice";
+import { Board } from "./Board";
 
 function AgentChannel({
   role,
@@ -508,6 +510,10 @@ function Office({ projects, project, update, select, add }: OfficeProps) {
     [channel, setChannel] = useState("lead"),
     [modal, show] = useState(false),
     [live, online] = useState(false);
+  const [view, setView] = useState<"office" | "board">(
+      localStorage.view === "board" ? "board" : "office",
+    ),
+    [boardVersion, boardChanged] = useState(0);
   const [committed, setCommitted] = useState("");
   const [notice, say] = useState(""),
     [waiting, wait] = useState(false),
@@ -590,6 +596,7 @@ function Office({ projects, project, update, select, add }: OfficeProps) {
           });
         } else if (kind === "chat_delta" && data.text)
           set((prev) => prev && { ...prev, busy: true, partial: data.text });
+        else if (kind === "board") boardChanged((n) => n + 1);
         else {
           clearTimeout(timer);
           timer = window.setTimeout(() => {
@@ -631,6 +638,11 @@ function Office({ projects, project, update, select, add }: OfficeProps) {
       wait(false);
     }
   };
+  function open(next: "office" | "board") {
+    setView(next);
+    localStorage.view = next;
+  }
+  const onBoard = view === "board" && Boolean(configured && state);
   function screen(name: string) {
     toggle(panel === name ? "" : name);
   }
@@ -642,7 +654,7 @@ function Office({ projects, project, update, select, add }: OfficeProps) {
       : "light";
   }, [rtl, dark]);
   return (
-    <div className={"app " + panel}>
+    <div className={"app " + panel + (onBoard ? " boardView" : "")}>
       <div className="top">
         <div className="brand">
           <span className="logo">
@@ -662,6 +674,28 @@ function Office({ projects, project, update, select, add }: OfficeProps) {
             {project.status}
           </span>
         )}
+        {state && (
+          <div className="viewSwitch" role="tablist" aria-label="Project view">
+            <button
+              role="tab"
+              aria-selected={!onBoard}
+              className={onBoard ? "" : "chosen"}
+              onClick={() => open("office")}
+            >
+              <MessageSquareText />
+              <span>Office</span>
+            </button>
+            <button
+              role="tab"
+              aria-selected={onBoard}
+              className={onBoard ? "chosen" : ""}
+              onClick={() => open("board")}
+            >
+              <SquareKanban />
+              <span>Board</span>
+            </button>
+          </div>
+        )}
         <span className="connection ms-auto">
           <i data-status={live ? "Working" : "Idle"} />
           {live ? "Live" : "Local"}
@@ -676,7 +710,11 @@ function Office({ projects, project, update, select, add }: OfficeProps) {
         <button aria-label="Switch theme" onClick={() => theme(!dark)}>
           {dark ? <Sun /> : <Moon />}
         </button>
-        <button aria-label="Inspector" onClick={() => screen("right")}>
+        <button
+          aria-label="Inspector"
+          disabled={onBoard}
+          onClick={() => screen("right")}
+        >
           <PanelRight />
         </button>
       </div>
@@ -799,6 +837,17 @@ function Office({ projects, project, update, select, add }: OfficeProps) {
           </div>
         ) : !configured ? (
           <Setup path={path} send={send} />
+        ) : state && onBoard ? (
+          <Board
+            path={path}
+            state={state}
+            version={boardVersion}
+            send={send}
+            openOffice={() => {
+              setChannel("lead");
+              open("office");
+            }}
+          />
         ) : state ? (
           <>
             <Stage
@@ -829,7 +878,7 @@ function Office({ projects, project, update, select, add }: OfficeProps) {
           <p className="p-5">Opening office…</p>
         )}
       </main>
-      {state && (
+      {state && !onBoard && (
         <Inspector
           path={path}
           state={state}

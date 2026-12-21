@@ -242,6 +242,12 @@ class Policy:
         self.temp = Path(tempfile.gettempdir()).resolve()
         connections = cfg.get("connections", {})
         self.connections = list(connections) if isinstance(connections, dict) else []
+        ticket_cfg = cfg.get("tickets", {})
+        server = ticket_cfg.get("server") if isinstance(ticket_cfg, dict) else ""
+        if isinstance(server, str) and server:
+            # Changes to tickets ask, whoever added the server. Claude Code writes a name
+            # like "my.tracker" as "my_tracker" in its tool names.
+            self.connections += [server, re.sub(r"[^A-Za-z0-9_-]", "_", server)]
 
     # ---- paths -------------------------------------------------------------------------
 
@@ -593,6 +599,7 @@ class Policy:
             "ui",
             "connections",
             "tickets",
+            "board",
             "test-accounts",
             "test-account",
             "flows",

@@ -60,6 +60,11 @@ and enabled services can send project context to their respective providers.
    was not reported. Diff previews omit configured secret files and truncate
    at 500,000 characters.
 
+## Task board
+
+**Board**, next to the project's name, shows its tasks in four columns. See
+[the task board](board.md) for importing tickets and starting a card with the team.
+
 ## Voice input (optional)
 
 Click the **microphone** button in the Lead chat composer to dictate requests in
